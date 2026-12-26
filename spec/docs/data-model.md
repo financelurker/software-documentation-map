@@ -1515,6 +1515,13 @@ method that does not use it or into a field that no code reads, its node
 has `kept: true` too, but there is no link. In doubt, an analyzer sets
 neither.
 
+The `jar` analyzer knows objects of the JDK that run what they get only
+later. The code of a `Thread` that the method never starts, of a
+`FutureTask` that it never runs, in a queue that it never reads, or behind a
+`CompletableFuture` that nothing completes has no link. Code that runs only
+after a failure (`exceptionally(…)`, a `RejectedExecutionHandler`) is
+possible.
+
 Some code runs a lambda later than the call that gets it: `map` of a
 stream runs nothing before a call such as `toList` reads the stream. If the
 method makes other calls in between, the lambda's node names the node that

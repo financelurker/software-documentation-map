@@ -1107,9 +1107,9 @@ defmodule SdmapJar.AnalyzerTest do
 
     # The nodes of a method of Lambdas, and for each of its lambdas whether it
     # is only possible, by its node and by its link, or `:never` without a link.
-    defp lambdas_of(name) do
+    defp lambdas_of(name, class \\ @lambdas) do
       {:ok, c} = Analyzer.analyze(input(File.read!(@handed)))
-      from = Enum.find(c.elements, &String.starts_with?(&1.key, @lambdas <> name <> "("))
+      from = Enum.find(c.elements, &String.starts_with?(&1.key, class <> name <> "("))
       nodes = from.attributes["control_flow"]["nodes"]
       made = for %{"lambda" => true} = node <- nodes, do: node
 
@@ -1179,6 +1179,53 @@ defmodule SdmapJar.AnalyzerTest do
       assert runs == at.("forEach")
       assert at.("map") < at.("other")
     end
+  end
+
+  describe "lambdas that an object of the JDK runs later" do
+    @later "io.sdmap.handed.Later#"
+
+    # For each lambda whether it is only possible, or `:never`.
+    defp later(name), do: name |> lambdas_of(@later) |> elem(1)
+
+    test "a thread, a task or a queue runs its code only if the code goes on with it" do
+      assert later("started") == [:never, false]
+      assert later("ran") == [false]
+      assert later("cancelledTask") == [:never]
+      assert later("queued") == [:never, false]
+      # Other code gets the thread.
+      assert later("returned") == [false]
+      assert later("listed") == [false]
+      assert [false | _] = later("handedOn")
+    end
+
+    test "a callback of a future that never has a result does not run" do
+      assert later("open") == [:never, :never]
+      assert later("openFromMethod") == [:never]
+      assert later("failed") == [:never, true]
+      assert later("completed") == [false]
+      assert later("completedElsewhere") == [false]
+    end
+
+    test "what runs only after a failure is only possible" do
+      assert later("recovered") == [false, true]
+      assert later("rejected") == [true, false]
+    end
+
+    test "an executor of the source that drops its tasks runs none" do
+      assert [:never, :never, :never | _] = later("dropped")
+    end
+
+    test "a barrier in a field and a task in a parameter run what they hold" do
+      c = handed_app()
+      assert {@later <> "work()V", %{"handed" => true}} = find_call(c, "awaited()V", "work()V")
+      assert {_, %{"handed" => true}} = find_call(c, "forked()V", "compute()V")
+    end
+
+    defp find_call(c, from, to),
+      do:
+        Enum.find(calls_of(c, @later <> from), fn {key, _} ->
+          String.ends_with?(key, "#" <> to)
+        end)
   end
 
   describe "objects handed to code outside the source" do

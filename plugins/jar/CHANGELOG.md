@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Code that never runs no longer shows as certain: of a thread that is not
+  started, a `FutureTask` that is not run, a queue that nothing reads, a
+  `CompletableFuture` that nothing completes, or an own `Executor` that
+  drops its tasks. What runs only after a failure (`exceptionally`) is
+  possible.
+- The action of a `CyclicBarrier` in a field runs at `await()`, and a task
+  that a method gets and forks (`task.fork()`) runs its `compute()`.
 - A call on an object that comes out of a `Future`, a `CompletableFuture`,
   a queue, an atomic reference or a map leads to the classes that the code
   puts there, also where a helper method or a lambda fills it, instead of

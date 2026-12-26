@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- "Lambdas" says which code the `jar` analyzer shows as possible or not at
+  all where an object of the JDK runs it only later, such as a `Thread`.
+  The schemas do not change.
 - `objects` also names what a `create` node of a container holds, and
   what the results of tasks, queues and atomic references hold, also where
   methods of the map pass the container on. The schemas do not change.

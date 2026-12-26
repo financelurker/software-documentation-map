@@ -154,11 +154,28 @@ defmodule SdmapJar.Handed do
     all =
       for {at, class, :created} when is_integer(at) <- objects,
           signature <- Kept.parameter_calls(ctx.kept, key, at),
-          target <- Kept.method(ctx.hierarchy, class, signature),
+          target <- passed_to(ctx.hierarchy, class, signature),
           uniq: true,
           do: target
 
     if all == [], do: {node, []}, else: possible(node, all)
+  end
+
+  # The method that the call runs on an object of the class, or what the
+  # library runs of the object if it has the code (`task.fork()`).
+  defp passed_to(hierarchy, class, signature) do
+    [name, args] = String.split(signature, "(", parts: 2)
+    descriptor = "(" <> args
+    types = types(descriptor)
+
+    with [] <- Kept.method(hierarchy, class, signature),
+         as = declarer(hierarchy, {class, name, descriptor}),
+         true <- runs?(name, types, descriptor, as),
+         do: Hierarchy.handed(hierarchy, class, as),
+         else: (
+           [_ | _] = own -> own
+           _ -> []
+         )
   end
 
   # A call through a library type on an object of a class that has the
@@ -258,6 +275,8 @@ defmodule SdmapJar.Handed do
   # `get()` of a `ThreadLocal` makes its value, `get(key)` of a map runs nothing.
   defp runs?("get", types, _descriptor, type),
     do: types == [] or not String.ends_with?(type, "Map")
+
+  defp runs?("await", _types, _descriptor, "java.util.concurrent.CyclicBarrier"), do: true
 
   defp runs?(name, types, descriptor, _type),
     do: not (name =~ @still or accessor?(name, types, descriptor))
