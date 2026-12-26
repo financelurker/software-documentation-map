@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapAspectJ.Pointcut.on_class/5` takes the class that declares the
+  methods, for those that the class inherits.
 - `SdmapAspectJ.Pointcut.returned/3`: whether advice that takes what a
   method returns runs for a method, by the declared types.
 

@@ -908,7 +908,8 @@ defmodule SdmapCli.Query do
         code = if i.code, do: element_line(i.code), else: short(i.link.from)
 
         Enum.join(
-          ["intercepted", text(i.place.key), code] ++ intercept_note(i.link) ++ settings(i.link),
+          ["intercepted", text(i.place.key), code] ++
+            intercept_note(i.link) ++ settings(i.link) ++ objects(i.link),
           "\t"
         )
       end
@@ -1059,6 +1060,9 @@ defmodule SdmapCli.Query do
         v != nil,
         do: "#{k} #{text(to_string(v))}"
   end
+
+  defp objects(link),
+    do: for(objects <- List.wrap(SdmapUml.Aspects.objects(link.attributes)), do: text(objects))
 
   defp more(%{items: items, total: total}, what) when total > length(items),
     do: ["… #{total - length(items)} more #{what}"]

@@ -655,12 +655,22 @@ defmodule SdmapAspectJ.Pointcut do
   @doc """
   Reduces a prepared pointcut to what the class of a bean leaves open.
   `lookup` tells what is known about types, the class included; `bean` is
-  its name, `nil` for none, or `:unknown`.
+  its name, `nil` for none, or `:unknown`. `declaring` is the class or
+  interface that declares the methods to match, if the class inherits
+  them: `execution`, `within` and `@within` go by it, `target`, `@target`
+  and `bean` by the class.
   """
-  @spec on_class(prepared(), String.t(), String.t() | nil | :unknown, TypePattern.lookup()) ::
-          prepared()
-  def on_class(prepared, class, bean, lookup) do
-    ctx = %{type: TypePattern.type(class), bean: bean, lookup: lookup}
+  @spec on_class(
+          prepared(),
+          String.t(),
+          String.t() | nil | :unknown,
+          TypePattern.lookup(),
+          String.t() | nil
+        ) :: prepared()
+  def on_class(prepared, class, bean, lookup, declaring \\ nil) do
+    object = TypePattern.type(class)
+    type = if declaring, do: TypePattern.type(declaring), else: object
+    ctx = %{type: type, object: object, bean: bean, lookup: lookup}
     %{prepared | tree: reduce(prepared.tree, ctx), class: ctx}
   end
 
@@ -694,21 +704,16 @@ defmodule SdmapAspectJ.Pointcut do
     |> Enum.reduce(:no, &either(&2, TypePattern.match(type, TypePattern.type(&1), ctx.lookup)))
   end
 
-  # Spring decides by the class of the bean, for `@target` as well.
-  defp reduce({tag, annotations}, ctx) when tag in [:at_within, :at_target],
-    do:
-      TypePattern.annotated(
-        annotations,
-        TypePattern.annotations_of(ctx.type, ctx.lookup),
-        ctx.lookup
-      )
+  defp reduce({:at_within, annotations}, ctx), do: annotated(annotations, ctx.type, ctx)
+  # Spring decides by the class of the bean.
+  defp reduce({:at_target, annotations}, ctx), do: annotated(annotations, ctx.object, ctx)
 
   defp reduce({:bean, _}, %{bean: :unknown}), do: :maybe
   defp reduce({:bean, _}, %{bean: nil}), do: :no
   defp reduce({:bean, name}, ctx), do: yes_no(TypePattern.glob?(name, ctx.bean))
 
   defp reduce({:target, type}, ctx) do
-    with :no <- TypePattern.match({:plus, type}, ctx.type, ctx.lookup),
+    with :no <- TypePattern.match({:plus, type}, ctx.object, ctx.lookup),
          do: not_target(type, ctx)
   end
 
@@ -724,6 +729,10 @@ defmodule SdmapAspectJ.Pointcut do
   end
 
   defp reduce(other, _ctx), do: other
+
+  defp annotated(annotations, type, ctx),
+    do:
+      TypePattern.annotated(annotations, TypePattern.annotations_of(type, ctx.lookup), ctx.lookup)
 
   defp join(op, a, b) do
     cond do
@@ -753,7 +762,7 @@ defmodule SdmapAspectJ.Pointcut do
         {:never, :maybe}
 
       info ->
-        if info[:interface] == true or ctx.type.binary in info.supertypes,
+        if info[:interface] == true or ctx.object.binary in info.supertypes,
           do: {:never, :no},
           else: :no
     end

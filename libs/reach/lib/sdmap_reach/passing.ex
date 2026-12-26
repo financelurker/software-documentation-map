@@ -14,8 +14,12 @@ defmodule SdmapReach.Passing do
   `new`, does not pass the proxy; one on an object that was injected
   does, even in the same class.
 
-  `find/1` reads the objects from the control flow of the callers, once
-  for the whole map. `through/4` applies what it found.
+  The class of that object decides too where the code runs only for the
+  objects of some of the classes that inherit the method
+  (`scope.objects` of the link).
+
+  `find/2` reads both from the control flow of the callers, once for the
+  whole map. `through/4` applies what it found.
   """
 
   alias SdmapReach.Dispatch
@@ -31,18 +35,38 @@ defmodule SdmapReach.Passing do
   @type object :: :inside | :outside | :mixed | :unclear
 
   @typedoc """
-  The objects by the ids of the calling and the called method (`from` and
-  `to` of the `calls` link), where they say something else than the
+  Whether links with `scope.objects` hold for the objects that a call may
+  run a method on: `:yes` for all of them, `:no` for none, by the ids of
+  the method and of the code that intercepts it. A link that is not there
+  may hold.
+  """
+  @type held :: %{{String.t(), String.t()} => :yes | :no}
+
+  @typedoc """
+  What is known of a call: the object, nil where the classes of the two
+  methods decide, with the links that hold if there are any to tell, or
+  the keys of the classes that the object is of (`on/2`, `entered/1`).
+  """
+  @type at :: object() | nil | {object() | nil, held() | [String.t()]}
+
+  @typedoc """
+  What is known by the ids of the calling and the called method (`from`
+  and `to` of the `calls` link), where it says something else than the
   classes of the two methods do.
   """
-  @type t :: %{{String.t(), String.t()} => object()}
+  @type t :: %{{String.t(), String.t()} => at()}
 
   @doc """
-  The objects of the calls of a map. A call is left out where the control
-  flow of the caller is missing or truncated: then the classes decide.
+  What is known of the calls of a map with these links. A call is left out
+  where the control flow of the caller is missing or truncated: then the
+  classes decide.
   """
-  @spec find(Dispatch.t()) :: t()
-  def find(index) do
+  @spec find(Dispatch.t(), [Link.t()]) :: t()
+  def find(index, links) do
+    index |> objects() |> Map.merge(held(index, links), fn _call, o, {nil, held} -> {o, held} end)
+  end
+
+  defp objects(index) do
     {found, _state} =
       index.functions
       |> Enum.sort_by(&elem(&1, 0))
@@ -108,6 +132,66 @@ defmodule SdmapReach.Passing do
       [] -> nil
       [object] -> object
       several -> if :inside in several, do: :mixed, else: :unclear
+    end
+  end
+
+  # ---- Classes of the object ----
+
+  # Places that may run the same methods for the same classes (the groups of
+  # `SdmapReach.Dispatch`) share the answer.
+  defp held(index, links) do
+    asked =
+      for %Link{type: "intercepts", attributes: %{"scope" => %{"objects" => objects}}} = l <-
+            links,
+          do: {l.to, {l.from, MapSet.new(objects)}}
+
+    asked = Enum.group_by(asked, &elem(&1, 0), &elem(&1, 1))
+    callers = if asked == %{}, do: [], else: index.functions
+
+    {found, _seen} =
+      Enum.flat_map_reduce(callers, %{}, fn {_key, caller}, seen ->
+        caller |> groups(index) |> Enum.flat_map_reduce(seen, &held(index, asked, caller, &1, &2))
+      end)
+
+    Map.new(found)
+  end
+
+  defp held(index, asked, caller, {to, groups}, seen) do
+    groups = groups |> Enum.uniq() |> Enum.sort()
+    seen = Map.put_new_lazy(seen, groups, fn -> for_groups(index, asked, groups) end)
+    {if(seen[groups] == %{}, do: [], else: [{{caller.id, to}, {nil, seen[groups]}}]), seen}
+  end
+
+  # The groups of the places where the caller calls each method, nil for
+  # one that is not dispatched.
+  defp groups(caller, index) do
+    for %{"kind" => "call", "method" => key} = node <- flow(caller),
+        %Element{id: id} <- [index.functions[key]] do
+      {id, index.places[{caller.id, id, node}]}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp for_groups(index, asked, groups) do
+    targets = if nil in groups or 0 in groups, do: [], else: Enum.map(groups, &index.groups[&1])
+
+    for {id, classes} <-
+          targets
+          |> Enum.concat()
+          |> Enum.filter(&is_map_key(asked, elem(&1, 1)))
+          |> Enum.group_by(&elem(&1, 1), &elem(&1, 0)),
+        {from, objects} <- asked[id],
+        holds = holds(classes, objects),
+        holds != :maybe,
+        into: %{},
+        do: {{id, from}, holds}
+  end
+
+  defp holds(classes, objects) do
+    case classes |> Enum.map(&MapSet.member?(objects, &1)) |> Enum.uniq() do
+      [true] -> :yes
+      [false] -> :no
+      _ -> :maybe
     end
   end
 
@@ -220,12 +304,12 @@ defmodule SdmapReach.Passing do
   # ---- Reading ----
 
   @doc """
-  The object that one method calls another on, by the id of the calling
-  method and that of the method that runs, which may be one of the
+  What is known of the call of one method in another, by the id of the
+  calling method and that of the method that runs, which may be one of the
   `implementations` of the method that the code names (see
   `SdmapReach.Dispatch.implementations/2`): nil where the classes decide.
   """
-  @spec lookup(t(), %{String.t() => [Element.t()]}) :: (String.t(), String.t() -> object() | nil)
+  @spec lookup(t(), %{String.t() => [Element.t()]}) :: (String.t(), String.t() -> at())
   def lookup(passing, implementations) do
     above =
       for to <- passing |> Map.keys() |> Enum.map(&elem(&1, 1)) |> Enum.uniq(),
@@ -236,21 +320,53 @@ defmodule SdmapReach.Passing do
       end
 
     fn from, to ->
-      for(id <- [to | Map.get(above, to, [])], object = passing[{from, id}], do: object)
-      |> joined()
+      for(id <- [to | Map.get(above, to, [])], at = passing[{from, id}], do: at) |> together()
     end
   end
 
+  # What is known of the calls of several methods that run the same one.
+  defp together([]), do: nil
+  defp together([at]), do: at
+
+  defp together(several) do
+    {objects, held} = several |> Enum.map(&parts/1) |> Enum.unzip()
+
+    held =
+      Enum.reduce(held, fn one, other ->
+        Map.filter(one, fn {link, holds} -> other[link] == holds end)
+      end)
+
+    {objects |> Enum.reject(&is_nil/1) |> joined(), held}
+  end
+
+  defp parts({object, held}), do: {object, held}
+  defp parts(object), do: {object, %{}}
+
+  @doc """
+  What is known where a contract enters a method, from the attribute
+  `beans` of its link: the keys of the classes of the objects, or nil.
+  """
+  @spec entered([String.t()] | nil) :: at()
+  def entered(beans), do: on(:outside, beans || [])
+
+  @doc """
+  What is known of a call, for the part of it that is made on objects of
+  these classes, such as a branch of a dispatched call.
+  """
+  @spec on(at(), [String.t()]) :: at()
+  def on({object, _held}, classes), do: {object, classes}
+  def on(object, classes), do: {object, classes}
+
   @doc """
   The `intercepts` links among `links` whose code runs where a method of
-  the class `caller_class` calls one of the class `callee_class`, on the
-  `object` that `lookup/2` gives. Those of a proxy that the call may or
-  may not pass are `heuristic`.
+  the class `caller_class` calls one of the class `callee_class`, with
+  what `lookup/2` knows of the call. Those that may or may not run there
+  are `heuristic`.
   """
-  @spec through([Link.t()], object() | nil, String.t() | nil, String.t() | nil) :: [Link.t()]
-  def through(links, object, caller_class, callee_class) do
+  @spec through([Link.t()], at(), String.t() | nil, String.t() | nil) :: [Link.t()]
+  def through(links, at, caller_class, callee_class) do
     Enum.flat_map(links, fn link ->
-      case passes(link, object, caller_class, callee_class) do
+      case passes(link, at, caller_class, callee_class) do
         :yes -> [link]
         :maybe -> [%{link | attributes: Map.put(link.attributes, "heuristic", true)}]
         :no -> []
@@ -262,9 +378,19 @@ defmodule SdmapReach.Passing do
   Whether a call passes an `intercepts` link (see `through/4`). Without an
   object the classes decide, as `SdmapSdk.Aspect.Index.passes?/3` says.
   """
-  @spec passes(Link.t(), object() | nil, String.t() | nil, String.t() | nil) ::
-          :yes | :maybe | :no
-  def passes(%Link{attributes: a} = link, object, caller_class, callee_class) do
+  @spec passes(Link.t(), at(), String.t() | nil, String.t() | nil) :: :yes | :maybe | :no
+  def passes(link, at, caller_class, callee_class) do
+    case by_proxy(link, at, caller_class, callee_class) do
+      :no -> :no
+      :yes -> on_object(link, at)
+      :maybe -> if on_object(link, at) == :no, do: :no, else: :maybe
+    end
+  end
+
+  defp by_proxy(link, {object, _held}, caller_class, callee_class),
+    do: by_proxy(link, object, caller_class, callee_class)
+
+  defp by_proxy(%Link{attributes: a} = link, object, caller_class, callee_class) do
     by_class? = Index.passes?(link, caller_class, callee_class)
 
     case if(a["mechanism"] == "proxy", do: object, else: :outside) do
@@ -275,4 +401,14 @@ defmodule SdmapReach.Passing do
       :unclear -> if by_class?, do: :yes, else: :maybe
     end
   end
+
+  defp on_object(%Link{attributes: %{"scope" => %{"objects" => objects}}} = link, at) do
+    case at do
+      {_object, classes} when is_list(classes) -> holds(classes, MapSet.new(objects))
+      {_object, held} -> Map.get(held, {link.to, link.from}, :maybe)
+      _object -> :maybe
+    end
+  end
+
+  defp on_object(_link, _at), do: :yes
 end

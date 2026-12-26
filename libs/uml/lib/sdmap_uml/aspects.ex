@@ -16,7 +16,8 @@ defmodule SdmapUml.Aspects do
   A frame has a label, which names the code that runs (`«concern»` for an
   interceptor that a framework provides, `Class.method` for code), a
   kind (`"framework"` or `"code"`) and a detail: its phase and the
-  settings of the link, such as `around · propagation requires_new`, with
+  settings of the link, such as `around · propagation requires_new`, the
+  classes it holds for if these are not all (`objects/1`), with
   whether it goes on to what it intercepts, if not always (`never
   proceeds`, `may not proceed`). Where only the run decides whether the
   code intercepts (a `heuristic` link), or code outside it may not go on,
@@ -143,8 +144,26 @@ defmodule SdmapUml.Aspects do
         if sv == true, do: sk, else: "#{sk} #{value(sv)}"
       end
 
-    pattern ++ named
+    pattern ++ named ++ List.wrap(objects(a))
   end
+
+  @shown 3
+
+  @doc """
+  For an `intercepts` link that holds only for the objects of some classes
+  (`scope.objects`), these by their short names, such as
+  `on objects of Orders, Invoices`: the first #{@shown} and how many more there
+  are. Nil for any other link.
+  """
+  @spec objects(map()) :: String.t() | nil
+  def objects(%{"scope" => %{"objects" => keys}}) do
+    names = for key <- Enum.take(keys, @shown), do: key |> String.split(".") |> List.last()
+    more = length(keys) - @shown
+    names = if more > 0, do: names ++ ["#{more} more"], else: names
+    "on objects of " <> Enum.join(names, ", ")
+  end
+
+  def objects(_attributes), do: nil
 
   defp value(v) when is_binary(v), do: v
   defp value(v) when is_list(v), do: Enum.map_join(v, ", ", &value/1)

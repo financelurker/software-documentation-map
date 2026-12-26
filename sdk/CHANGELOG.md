@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   beside its other work, and an error reaches it as if it had done the work
   itself: always that of the first item that failed, and without a crash
   report in the log.
+- `SdmapSdk.Aspect.Index` reads links with `scope.objects`: they stand for
+  their method. Whether they hold for a call is up to the reader.
 - The input of an output (`SdmapSdk.Output.Input`) has `call_targets`: what
   the calls of the map run, found once by the core. It is opaque, and `nil`
   from a core that does not give it.

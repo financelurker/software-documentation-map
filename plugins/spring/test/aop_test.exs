@@ -8,7 +8,7 @@ defmodule SdmapSpring.AopTest do
   import SdmapSpring.TestHelper
 
   alias SdmapSdk.Aspect.Index
-  alias SdmapSdk.Link
+  alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
   alias SdmapSpring.Analyzer
 
@@ -131,6 +131,105 @@ defmodule SdmapSpring.AopTest do
     assert advice(c, n, @audit <> "#money") == []
     assert [message] = for(m <- codes(c, :unresolved_pointcut), m =~ "AuditAspect", do: m)
     assert message =~ "(cflow); Spring never runs such advice"
+  end
+
+  describe "a method that beans inherit" do
+    # Both services extend Base, which declares close(). The targets there
+    # of the logging advice with this pointcut, as {method, classes named}.
+    defp inherited(pointcut, change \\ & &1) do
+      elements = aop_app_elements() |> Enum.map(&heir(&1, pointcut)) |> Enum.concat(base())
+      {c, n} = elements |> Enum.map(change) |> analyze()
+
+      for {{@logging <> "#time" <> _, @a <> "service.Base" <> to}, a} <- intercepts(c, n) do
+        names = for key <- a["scope"]["objects"] || [], do: String.replace_prefix(key, @a, "")
+        {to, names}
+      end
+    end
+
+    defp heir(%{type: "unit", key: @a <> "service." <> name} = e, _pointcut)
+         when name in ~w(OrderService PaymentService),
+         do: put_in(e.attributes["super"], @a <> "service.Base")
+
+    defp heir(%{type: "function", key: @logging <> "#time" <> _} = e, pointcut) do
+      [around] = e.attributes["annotations"]
+      put_in(e.attributes["annotations"], [put_in(around["values"]["value"], pointcut)])
+    end
+
+    defp heir(e, _pointcut), do: e
+
+    defp base do
+      service = Enum.find(aop_app_elements(), &(&1.key == @a <> "service.OrderService"))
+      attributes = %{service.attributes | "annotations" => [], "access" => ["abstract", "public"]}
+
+      base =
+        Element.new("unit", service.source, @a <> "service.Base",
+          name: "Base",
+          parent: service.parent,
+          attributes: attributes
+        )
+
+      close =
+        Element.new("function", service.source, base.key <> "#close()V",
+          name: "close()",
+          parent: base.id,
+          attributes: %{
+            "access" => ["public"],
+            "annotations" => [],
+            "descriptor" => "()V",
+            "kind" => "method",
+            "parameters" => [],
+            "returns" => "void"
+          }
+        )
+
+      [base, close]
+    end
+
+    test "is linked where the pointcut selects its class or the object" do
+      close = "#close()V"
+      assert inherited("within(io.sdmap.aop.service..*)") == [{close, []}]
+      assert inherited("execution(* io.sdmap.aop.service.Base.*(..))") == [{close, []}]
+      assert inherited("target(io.sdmap.aop.service.Base)") == [{close, []}]
+
+      only = [{close, ["service.OrderService"]}]
+      assert inherited("bean(orderService)") == only
+      assert inherited("target(io.sdmap.aop.service.OrderService)") == only
+    end
+
+    test "is linked in a class of another source" do
+      core = Element.new("artifact", "core", "core", name: "core")
+      id = &SdmapSpec.Id.element_id(&1, "core", &2)
+      [base, close] = for e <- base(), do: %{e | source: "core", id: id.(e.type, e.key)}
+      pointcut = "within(io.sdmap.aop.service..*)"
+      app = Enum.map(aop_app_elements(), &heir(&1, pointcut))
+      elements = [core, %{base | parent: core.id}, %{close | parent: base.id} | app]
+
+      input = aop_app(elements)
+      sources = input.sources ++ [%{hd(input.sources) | id: "core"}]
+      read = fn _source, "artifact" -> input.read.(hd(sources).id, "artifact") end
+      {c, n} = analyze(%{input | sources: sources, read: read}, elements)
+
+      assert (@a <> "service.Base#close()V") in advice(c, n, @logging <> "#time")
+    end
+
+    test "is not linked where the pointcut names a class that only inherits it" do
+      assert inherited("within(io.sdmap.aop.service.OrderService)") == []
+      assert inherited("execution(* io.sdmap.aop.service.OrderService.*(..))") == []
+    end
+
+    test "is not linked if a bean overrides it" do
+      own = fn
+        %{key: @a <> "service.OrderService#place" <> _} = e ->
+          a = Map.merge(e.attributes, %{"parameters" => [], "descriptor" => "()V"})
+          %{e | key: @a <> "service.OrderService#close()V", attributes: a}
+
+        e ->
+          e
+      end
+
+      assert inherited("bean(orderService)", own) == []
+      assert inherited("bean(paymentService)", own) == [{"#close()V", []}]
+    end
   end
 
   describe "an imported aspect that extends an abstract one" do

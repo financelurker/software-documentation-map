@@ -321,8 +321,12 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?({:reaches, _from, _to}, value), do: ids?(value)
   defp valid?({:certain, _from, _to}, value), do: ids?(value)
 
-  defp valid?({:object, _from, _to}, value),
-    do: value in [:inside, :outside, :mixed, :unclear]
+  defp valid?({:object, _from, _to}, {object, held}) when is_map(held) do
+    (object == nil or object?(object)) and
+      Enum.all?(held, fn {link, holds} -> match?({_, _}, link) and holds in [:yes, :no] end)
+  end
+
+  defp valid?({:object, _from, _to}, value), do: object?(value)
 
   defp valid?({kind, _id}, value)
        when kind in [:overriders, :contract, :places, :represented, :reaching],
@@ -341,6 +345,8 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?(:entries, value), do: is_list(value) and Enum.all?(value, &entry?/1)
 
   defp valid?(_key, _value), do: false
+
+  defp object?(value), do: value in [:inside, :outside, :mixed, :unclear]
 
   defp entry?({id, ids, type, technology, exported}),
     do:

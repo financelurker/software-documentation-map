@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Queries follow an aspect on an inherited method only for the objects it
+  holds for, and mark it as possible where the class of the object is not
+  known. The map cache and the query index have new formats, so the first
+  build analyzes the snapshot again.
 - `query impact`, `path` and `chain` follow code round a method up to where
   it goes on to it, then the method, then the rest. `impact` listed the
   method last; `path` left out what runs before a method on the way to its

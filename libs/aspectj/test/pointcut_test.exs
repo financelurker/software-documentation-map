@@ -68,6 +68,34 @@ defmodule SdmapAspectJ.PointcutTest do
     |> Pointcut.match(Pointcut.method(jp))
   end
 
+  test "a method that the class inherits goes by the class that declares it" do
+    types =
+      Map.new(~w(a.Base a.Sub), fn name ->
+        supertypes = Enum.uniq([name, "a.Base", "java.lang.Object"])
+        annotations = if name == "a.Sub", do: [%{"type" => "a.Marked"}], else: []
+        {name, %{supertypes: supertypes, annotations: annotations, methods: [{"run", []}]}}
+      end)
+
+    run = %{name: "run", parameters: [], returns: "void", modifiers: ["public"], annotations: []}
+
+    inherited = fn text ->
+      {:ok, p} = Pointcut.parse(text)
+
+      p
+      |> Pointcut.prepare(%{}, fn _, _, _ -> :error end)
+      |> Pointcut.on_class("a.Sub", "sub", &types[&1], "a.Base")
+      |> Pointcut.match(Pointcut.method(run))
+    end
+
+    for text <- ["within(a.Base)", "execution(* a.Base.run())", "target(a.Sub)", "bean(sub)"],
+        do: assert({text, inherited.(text)} == {text, :yes})
+
+    assert inherited.("@target(a.Marked)") == :yes
+
+    for text <- ["within(a.Sub)", "execution(* a.Sub.run())", "@within(a.Marked)"],
+        do: assert({text, inherited.(text)} == {text, :no})
+  end
+
   describe "execution" do
     test "return type, declaring type, name and parameters" do
       assert m("execution(* com.shop..*(..))") == :yes

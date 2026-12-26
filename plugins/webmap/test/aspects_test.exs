@@ -188,6 +188,23 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     assert Aspects.running(index, c.run.id, c.class.id, c.helper) == nil
   end
 
+  test "a method's own frame for the objects of some classes is possible", c do
+    scope = %{"objects" => ["com.shop.A"]}
+    tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy", scope: scope)
+    detail = "around · on objects of A"
+
+    index = Aspects.index([tx], c.by_id)
+    assert Aspects.own(index, c.run.id) == [["«transaction» (possible)", "framework", detail]]
+
+    held = &{:outside, %{{c.run.id, c.tx} => &1}}
+    on = fn holds -> Aspects.index([tx], c.by_id, fn _from, _to -> held.(holds) end) end
+
+    assert {[["«transaction»", "framework", ^detail]], :always} =
+             Aspects.call(on.(:yes), c.run.id, c.class.id, c.filter)
+
+    assert Aspects.call(on.(:no), c.run.id, c.class.id, c.filter) == {[], :always}
+  end
+
   test "frames of an offered contract go round the activity, sorted by order", c do
     links = [
       c.exposes,
@@ -344,7 +361,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
   # `filter` runs round `run`: it writes to log on lines 3 and 9, reads
   # flags on line 3 and calls `helper`, which writes orders, on line 9; it
   # goes on on line 5. The class of a method `caller` calls `run`.
-  defp round_run(c, filter_attributes, link) do
+  defp round_run(c, filter_attributes, link, opts \\ []) do
     [orders, log, flags] =
       for t <- ~w(orders log flags), do: Element.new("dataset", "app", "sql app " <> t, name: t)
 
@@ -364,7 +381,13 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       Element.new("function", "app", "com.shop.Caller#go()V",
         name: "go()",
         parent: caller_class.id,
-        attributes: flow.([call.(c.run.key, 7)])
+        attributes:
+          flow.([
+            Map.merge(
+              call.(c.run.key, 7),
+              if(opts[:dispatch], do: %{"dispatch" => true}, else: %{})
+            )
+          ])
       )
 
     added = [orders, log, flags, filter, caller_class, caller]
@@ -380,7 +403,9 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       Aspect.intercepts(filter.id, c.run.id, [mechanism: "proxy", binding: "pattern"] ++ link)
     ]
 
-    index = Aspects.index(links, by_id)
+    elements = Map.values(by_id)
+    targets = SdmapReach.CallTargets.find(elements, links)
+    index = Aspects.index(links, by_id, SdmapReach.CallTargets.object(targets, by_id))
     class = &by_id[&1].parent
 
     intercepted = &Aspects.running(index, &2, class.(&2), by_id[&1])
@@ -400,6 +425,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       links: %{},
       files: %{filter.id => "f1"},
       aspects: index,
+      dispatch: if(opts[:dispatch], do: SdmapReach.CallTargets.index(targets, elements)),
       effects: SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted, proceeds)
     }
 
@@ -429,6 +455,40 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              activity["aspects"]
 
     assert activity["edges"] == [[0, 1, nil], [1, 2, nil]]
+  end
+
+  test "the branch for a class of object has the frames that hold for that class", c do
+    service = fn e -> put_in(e.attributes["access"], ["public"]) end
+    subs = for n <- ~w(A B), do: heir("com.shop." <> n, c.class)
+    c = %{c | by_id: Map.merge(c.by_id, Map.new([service.(c.run) | subs], &{&1.id, &1}))}
+    link = [phase: "before", scope: %{"objects" => ["com.shop.A"]}]
+
+    {_steps, activity} = round_run(c, %{}, link, dispatch: true)
+    branches = for [from, to, name] <- activity["edges"], name in ~w(A B), do: {name, from, to}
+    assert [{"A", _, a}, {"B", _, b}] = Enum.sort(branches)
+
+    # The step of the advice is in the branch for A alone, and what the
+    # other one shows is what the method does itself.
+    assert %{"nodes" => [[^a, [["Filter.doFilter", "code", detail, [step], []]]]]} =
+             activity["aspects"]
+
+    assert detail == "before · on objects of A"
+
+    effects = fn i ->
+      for [n | _] <- activity["nodes"] |> Enum.at(i) |> Enum.at(6) |> Enum.at(1), do: n
+    end
+
+    assert {effects.(a), effects.(b)} == {["orders"], ["orders"]}
+    assert effects.(step) == ["flags", "log", "orders"]
+  end
+
+  defp heir(key, class) do
+    attributes = %{"kind" => "class", "access" => ["public"], "super" => class.key}
+
+    Element.new("unit", "app", key,
+      name: key |> String.split(".") |> List.last(),
+      attributes: attributes
+    )
   end
 
   test "advice before or after a call has one step, and code without effects none", c do

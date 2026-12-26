@@ -17,7 +17,13 @@ defmodule SdmapReach.GrowthTest do
   end
 
   test "the objects of n calls on what n callers hand over grow with n" do
-    assert growth(&handed/1, Passing, &Passing.find/1) < 2.5
+    assert growth(&handed/1, Passing, &Passing.find(&1, [])) < 2.5
+  end
+
+  test "for which of n classes a link holds at n calls grows with n" do
+    links = &(&1 |> inherited() |> elem(1))
+    find = &Passing.find(&1, links.(map_size(&1.classes) - 2))
+    assert growth(&inherited/1, Passing, find) < 2.5
   end
 
   # How many times as many function calls 200 classes take as 100.
@@ -43,6 +49,31 @@ defmodule SdmapReach.GrowthTest do
     after
       :erlang.trace_pattern(functions, false, [:call_count])
     end
+  end
+
+  # Base.run(), which n classes inherit, with n methods that call it on an
+  # object that the map does not place, and an aspect for all of them.
+  defp inherited(n) do
+    base = class("x.Base")
+    run = method(base, "run")
+    heirs = for i <- 1..n, do: class("x.Heir#{i}", %{"super" => "x.Base"})
+    user = class("x.User")
+    call = %{"kind" => "call", "method" => run.key, "dispatch" => true}
+
+    callers =
+      for i <- 1..n,
+          do: method(user, "go#{i}", %{"control_flow" => %{"nodes" => [call]}})
+
+    objects = [base | heirs] |> Enum.map(& &1.key) |> Enum.sort()
+
+    link =
+      Link.new("intercepts", run.id, run.id, %{
+        "mechanism" => "proxy",
+        "scope" => %{"objects" => objects}
+      })
+
+    calls = for c <- callers, do: Link.new("calls", c.id, run.id, %{"dispatch" => true})
+    {[base, run, user] ++ heirs ++ callers, [link | calls]}
   end
 
   # Port.run() with n classes that implement it, and n that call it on an

@@ -2075,6 +2075,13 @@ A `calls` link stands for all its nodes: if only some of them pass the
 proxy, the code behind it may run. Without such a control flow, a call
 from another class passes the proxy, and one from the same class does not.
 
+An `intercepts` link with `scope.objects` also asks for the class of the
+object. The [narrowed call](#narrowing-a-dispatched-call) gives the
+classes that it may be of where it runs the intercepted method, and for a
+method entered through a contract, the `beans` of that link do. If all are
+among the `objects`, the code runs; if none is, it does not; if some are,
+or the map does not tell the classes, it may run.
+
 ### Narrowing a dispatched call
 
 A `calls` link with `dispatch: true` stands for every call of the method
@@ -2220,8 +2227,8 @@ Further attributes of the link:
   condition, or the analyzer cannot tell). Code that only checks something
   and throws where that fails has no `proceeds`. For `phase` `before` or
   `around`.
-- `scope`: with `to` a container, which of the methods within it the
-  link stands for. It names one or both of:
+- `scope`: which methods, or which of their runs, the link stands for. It
+  names one or more of:
   - `represented_by` (with `to` an `artifact`, `library` or `namespace`):
     attributes of a `component`; the link stands only for the methods of
     classes that a component with all these attribute values
@@ -2238,8 +2245,14 @@ Further attributes of the link:
     `abstract`, `final`, `private` or `static` methods:
     `{"methods": {"access_none": ["abstract", "final", "private",
     "static"], "initializers": false}}`.
+  - `objects` (with `to` a `function`): the keys of the classes for whose
+    objects the interceptor runs, sorted. Several classes may inherit the
+    method, and the interceptor runs only for some of them, such as an
+    aspect with the pointcut `bean(orders)`. An object of another class
+    runs the method without it.
 
-  Without `scope`, the link stands for every method within it.
+  Without `scope`, the link stands for every method within its `to`, on
+  objects of any class.
 - Settings that hold for this place only, named after the framework or
   the concern, such as `transaction: {"propagation": "requires_new",
   "read_only": true}`.
@@ -2256,7 +2269,10 @@ Analyzers follow these rules:
    that the mechanism reaches, as `represents` does. `@Transactional` on a
    class gives one link to the class, a pointcut over a package one link
    to the package, with a `scope` where the mechanism reaches only some of
-   its classes or methods. Contracts are always linked one by one. With
+   its classes or methods. A method that a class inherits is not within the
+   class: it gets a link of its own, with `scope.objects` where the
+   mechanism does not reach every class that runs it. Contracts are always
+   linked one by one. With
    `mechanism: callback`, a class stands for its objects, not its methods.
 3. **Only reachable places.** With `mechanism: proxy`, a method that the
    proxy cannot reach (for Spring: `private` or `static` methods, and

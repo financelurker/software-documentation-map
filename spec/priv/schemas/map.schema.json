@@ -1049,7 +1049,8 @@
                           "access_none": {"type": "array", "items": {"type": "string"}},
                           "initializers": {"type": "boolean"}
                         }
-                      }
+                      },
+                      "objects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
                     }
                   }
                 }

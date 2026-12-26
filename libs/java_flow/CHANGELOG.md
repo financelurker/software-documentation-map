@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Classes.inherited/2`: the methods with code that a class
+  inherits.
 - `SdmapJavaFlow.Reaching`: whether a method makes a call on an object that
   it is given always, possibly or never, also in lambdas and in methods
   that it hands the object to; and whether a method can end normally.

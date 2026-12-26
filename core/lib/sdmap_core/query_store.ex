@@ -39,7 +39,7 @@ defmodule SdmapCore.QueryStore do
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 8
+  @format 9
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """

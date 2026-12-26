@@ -42,7 +42,7 @@ defmodule SdmapWebmap.Activity.Aspects do
           callbacks: %{String.t() => [Aspects.callbacks()]},
           leaving: %{{String.t(), String.t()} => [list()]},
           intercepted: %{String.t() => {[String.t()], non_neg_integer()}},
-          object: (String.t(), String.t() -> Passing.object() | nil)
+          object: (String.t(), String.t() -> Passing.at())
         }
 
   @typedoc "One frame, as `SdmapUml.Aspects` describes a link."
@@ -62,7 +62,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   @spec index(
           [SdmapSdk.Link.t()],
           %{String.t() => SdmapSdk.Element.t()},
-          (String.t(), String.t() -> SdmapReach.Passing.object() | nil)
+          (String.t(), String.t() -> SdmapReach.Passing.at())
         ) :: t()
   def index(links, by_id, object \\ fn _from, _to -> nil end) do
     intercepts = for %SdmapSdk.Link{type: "intercepts"} = l <- links, do: l
@@ -213,7 +213,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   defp own_entries(index, method_id) do
     contracts = Map.get(index.offered, method_id, [])
 
-    Map.get(index.methods, method_id, []) ++
+    passed(index, method_id, nil, nil) ++
       Enum.flat_map(contracts, &Map.get(index.contracts, &1, []))
   end
 
@@ -223,17 +223,19 @@ defmodule SdmapWebmap.Activity.Aspects do
   (`SdmapSdk.Aspect.Index.runs/1`). Only what the call passes is there
   (`SdmapReach.Passing.passes/4`): a call on the same object does not pass
   a proxy. The callbacks of the callee's accesses come last.
-  `json` writes each frame but these.
+  `json` writes each frame but these. With the key of a `class`, the call
+  is one on an object of that class.
   """
   @spec call(
           t(),
           String.t(),
           String.t() | nil,
           SdmapSdk.Element.t() | nil,
-          (Aspects.frame() -> list())
+          (Aspects.frame() -> list()),
+          String.t() | nil
         ) :: {[list()], Index.runs()}
-  def call(index, callee, callee_class, caller, json \\ & &1.json) do
-    entries = passed(index, callee, callee_class, caller)
+  def call(index, callee, callee_class, caller, json \\ & &1.json, class \\ nil) do
+    entries = passed(index, callee, callee_class, caller, class)
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
     {frames(entries, json) ++ callbacks(index, callee), runs}
   end
@@ -259,14 +261,15 @@ defmodule SdmapWebmap.Activity.Aspects do
        for(e <- later, do: {e, e.link.from})}
   end
 
-  defp passed(index, callee, callee_class, caller) do
-    object = caller && index.object.(caller.id, callee)
+  defp passed(index, callee, callee_class, caller, class \\ nil) do
+    at = caller && index.object.(caller.id, callee)
+    at = if class, do: Passing.on(at, [class]), else: at
     caller_class = caller && caller.parent
 
     index.methods
     |> Map.get(callee, [])
     |> Enum.flat_map(fn entry ->
-      case Passing.passes(entry.link, object, caller_class, callee_class) do
+      case Passing.passes(entry.link, at, caller_class, callee_class) do
         :yes -> [entry]
         :maybe -> [Aspects.possible(entry)]
         :no -> []

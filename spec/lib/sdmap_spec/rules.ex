@@ -68,8 +68,9 @@ defmodule SdmapSpec.Rules do
       `mechanism: callback` (one name, or a sorted list of names without
       duplicates), and a `scope` that names `represented_by` (at
       least one attribute; only when it leads to an `artifact`, `library`
-      or `namespace`) or `methods` (at least one rule, with sorted access
-      lists; also when it leads to a `unit`).
+      or `namespace`), `methods` (at least one rule, with sorted access
+      lists; also when it leads to a `unit`) or `objects` (sorted; only
+      when it leads to a `function`).
     * The `concerns` of an element's `aspect` attribute are sorted.
     * An `offers` link leads from a `screen`, `area`, `ui_element` or
       `function`; an `includes` link from a `screen` or `area` to an `area`,
@@ -547,8 +548,12 @@ defmodule SdmapSpec.Rules do
   @intercepts_from ~w(function component)
   @intercepts_to ~w(function artifact library namespace unit component operation channel dataset trigger)
   @contract_types ~w(operation channel dataset trigger)
-  @scoped ~w(artifact library namespace)
-  @method_scoped ~w(artifact library namespace unit)
+  @scopes [
+    {"represented_by", {~w(artifact library namespace), "an artifact, a library or a namespace"}},
+    {"methods",
+     {~w(artifact library namespace unit), "an artifact, a library, a namespace or a unit"}},
+    {"objects", {~w(function), "a function"}}
+  ]
 
   defp intercepts_errors(elements, links) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
@@ -589,22 +594,23 @@ defmodule SdmapSpec.Rules do
   defp scope_error(_to, nil), do: nil
 
   defp scope_error(to, scope) do
-    represented_by = scope["represented_by"]
-    methods = scope["methods"]
+    if Enum.all?(@scopes, fn {key, _} -> scope[key] == nil end),
+      do: "must name scope.represented_by, scope.methods or scope.objects",
+      else: scope_place_error(to, scope) || scope_value_error(scope)
+  end
 
-    cond do
-      represented_by == nil and methods == nil ->
-        "must name scope.represented_by or scope.methods"
+  defp scope_place_error(to, scope) do
+    Enum.find_value(@scopes, fn {key, {types, places}} ->
+      if scope[key] != nil and to not in types,
+        do: "must have scope.#{key} only when it leads to #{places}"
+    end)
+  end
 
-      represented_by != nil and to not in @scoped ->
-        "must have scope.represented_by only when it leads to an artifact, a library or a namespace"
+  defp scope_value_error(scope) do
+    objects = scope["objects"] || []
 
-      methods != nil and to not in @method_scoped ->
-        "must have scope.methods only when it leads to an artifact, a library, a namespace or a unit"
-
-      true ->
-        represented_by_error(represented_by) || methods_error(methods)
-    end
+    represented_by_error(scope["represented_by"]) || methods_error(scope["methods"]) ||
+      if(objects != Enum.sort(objects), do: "must sort scope.objects")
   end
 
   defp represented_by_error(r) when is_map(r) and map_size(r) == 0,

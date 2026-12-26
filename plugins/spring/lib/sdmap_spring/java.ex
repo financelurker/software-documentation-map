@@ -175,6 +175,10 @@ defmodule SdmapSpring.Java do
   @spec methods(t(), Element.t()) :: [Element.t()]
   defdelegate methods(java, class), to: Classes
 
+  @doc "See `SdmapJavaFlow.Classes.inherited/2`."
+  @spec inherited(t(), Element.t()) :: [Element.t()]
+  defdelegate inherited(java, class), to: Classes
+
   @doc "See `SdmapJavaFlow.Classes.method/2`."
   @spec method(t(), String.t()) :: Element.t() | nil
   defdelegate method(java, key), to: Classes
@@ -182,6 +186,13 @@ defmodule SdmapSpring.Java do
   @doc "See `SdmapJavaFlow.Classes.signature/1`."
   @spec signature(Element.t()) :: String.t()
   defdelegate signature(method), to: Classes
+
+  @doc """
+  The class or interface that declares a method, also one of another
+  source, as `hierarchy/2` finds it.
+  """
+  @spec owner(t(), Element.t()) :: Element.t()
+  def owner(java, method), do: java.types[method.key |> String.split("#", parts: 2) |> hd()]
 
   @doc "The class and its super classes that belong to the artifact, nearest first."
   @spec super_classes(t(), Element.t()) :: [Element.t()]

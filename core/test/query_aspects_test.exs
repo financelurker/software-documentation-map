@@ -170,6 +170,34 @@ defmodule SdmapCore.QueryAspectsTest do
     assert audited.([self, %{"this" => true}]) == [{3, true}, {2, false}]
   end
 
+  test "code for the objects of some classes runs where the entry names them" do
+    m = map()
+    scope = %{"objects" => ["o.A"]}
+    link = Aspect.intercepts(m.audit.id, m.handle.id, phase: "before", scope: scope)
+
+    # Whether handle's audit is there, and only possibly, by the beans that
+    # the entry names.
+    audited = fn beans ->
+      links =
+        for l <- m.links do
+          if l.type == "exposes" and beans != nil,
+            do: %{l | attributes: %{"beans" => beans}},
+            else: l
+        end
+
+      m = %{m | links: [link | links]}
+      {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", []))
+
+      for %{depth: 1, element: %{name: "audit()"}} = s <- page.items,
+          do: Map.get(s.link.attributes, "heuristic", false)
+    end
+
+    assert audited.(["o.A"]) == [false]
+    assert audited.(["o.B"]) == []
+    assert audited.(["o.A", "o.B"]) == [true]
+    assert audited.(nil) == [true]
+  end
+
   test "code that runs after a place comes behind what the place does" do
     m = map()
     filter = Enum.find(m.elements, &(&1.key == "o.Filter"))

@@ -520,9 +520,9 @@ defmodule SdmapCore.Query.Index do
 
   @doc """
   The object that the call of the method `to` in the method `from` is
-  made on, as `SdmapReach.Passing.find/1` has it, or nil.
+  made on, as `SdmapReach.Passing.find/2` has it, or nil.
   """
-  @spec object(t(), String.t(), String.t()) :: SdmapReach.Passing.object() | nil
+  @spec object(t(), String.t(), String.t()) :: SdmapReach.Passing.at()
   def object(index, from, to), do: lookup(index, {:object, from, to}, nil)
 
   @doc """
