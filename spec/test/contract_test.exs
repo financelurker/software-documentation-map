@@ -501,6 +501,34 @@ defmodule SdmapSpec.ContractTest do
       end
     end
 
+    test "scope.objects names the classes for whose objects a method is intercepted" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))
+      method = Enum.find(map["elements"], &(&1["type"] == "function"))
+
+      scoped =
+        put_in(map, ["links", Access.at(j), "attributes", "scope"], %{"objects" => ["a.A", "a.B"]})
+
+      assert {:error, [{_, "must have scope.objects only when it leads to a function"}]} =
+               SdmapSpec.validate(:map, scoped)
+
+      to_method =
+        scoped
+        |> update_in(["links", Access.at(j)], &%{&1 | "to" => method["id"]})
+        |> resort()
+
+      assert SdmapSpec.validate(:map, to_method) == :ok
+
+      k = Enum.find_index(to_method["links"], &(&1["attributes"]["scope"] != nil))
+      at = ["links", Access.at(k), "attributes", "scope", "objects"]
+
+      assert {:error, [{_, "must sort scope.objects"}]} =
+               SdmapSpec.validate(:map, put_in(to_method, at, ["a.B", "a.A"]))
+
+      for bad <- [[], ["a.A", "a.A"], "a.A"],
+          do: assert({:error, _} = SdmapSpec.validate(:map, put_in(to_method, at, bad)))
+    end
+
     test "scope.methods names the methods an intercepts link to a container stands for" do
       map = with_grpc_parts(example())
       j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))

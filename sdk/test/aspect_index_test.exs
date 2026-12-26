@@ -162,6 +162,22 @@ defmodule SdmapSdk.Aspect.IndexTest do
     assert Index.interceptors(index, f.s.helper.id) == []
   end
 
+  test "a link for the objects of some classes stands for its method, both ways" do
+    f = fixture()
+    l = link(f, f.m.place.id, scope: %{"objects" => [f.order.key]})
+    index = Index.new(f.by_id, [l | f.represents])
+    assert Index.places(index, l) == [f.m.place.id]
+    assert Index.interceptors(index, f.m.place.id) == [l]
+
+    access = %{
+      element: &f.by_id[&1],
+      intercepts_to: &if(&1 == l.to, do: [l], else: []),
+      represented_by: fn _ -> [] end
+    }
+
+    assert Index.resolve(access, f.m.place.id) == [l]
+  end
+
   test "an empty scope stands for nothing" do
     f = fixture()
     l = link(f, f.pkg.id, scope: %{})

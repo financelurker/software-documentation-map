@@ -34,7 +34,7 @@ defmodule SdmapCore.MapCache do
   alias SdmapSdk.{Diagnostic, Element, Inference, Link}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 6
+  @format 7
   @file_name ~r/\Amap-[0-9a-f]{64}\.(json|bin)\z/
 
   @typedoc "What the analyzers found, as `SdmapCore.Build` records it."

@@ -175,6 +175,10 @@ defmodule SdmapSpring.Java do
   @spec methods(t(), Element.t()) :: [Element.t()]
   defdelegate methods(java, class), to: Classes
 
+  @doc "See `SdmapJavaFlow.Classes.inherited/2`."
+  @spec inherited(t(), Element.t()) :: [Element.t()]
+  defdelegate inherited(java, class), to: Classes
+
   @doc "See `SdmapJavaFlow.Classes.method/2`."
   @spec method(t(), String.t()) :: Element.t() | nil
   defdelegate method(java, key), to: Classes

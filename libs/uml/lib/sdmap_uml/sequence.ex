@@ -131,7 +131,8 @@ defmodule SdmapUml.Sequence do
   @type entry :: %{
           required(:element) => SdmapSdk.Element.t(),
           required(:method) => SdmapSdk.Element.t(),
-          optional(:calls) => %{String.t() => [String.t()]} | nil
+          optional(:calls) => %{String.t() => [String.t()]} | nil,
+          optional(:beans) => [String.t()] | nil
         }
 
   @typedoc """
@@ -206,7 +207,7 @@ defmodule SdmapUml.Sequence do
               required(:callbacks) => %{String.t() => [Aspects.callbacks()]},
               optional(:outgoing) => (SdmapSdk.Link.t() -> [SdmapSdk.Link.t()]),
               optional(:proceeds) => proceeds(),
-              optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.object() | nil)
+              optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at())
             }
 
   @typedoc """
@@ -349,7 +350,12 @@ defmodule SdmapUml.Sequence do
         element = by_id[element_id],
         method = by_id[method_id],
         element != nil and method != nil and method.type == "function" do
-      %{element: element, method: method, calls: Map.get(l.attributes, "calls")}
+      %{
+        element: element,
+        method: method,
+        calls: Map.get(l.attributes, "calls"),
+        beans: Map.get(l.attributes, "beans")
+      }
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
     |> Enum.sort_by(&{&1.element.name, &1.element.id, &1.method.id})
@@ -1061,7 +1067,7 @@ defmodule SdmapUml.Sequence do
     graph = graph(element, calls, crossings, dispatches, builders, aspects)
     graph = entry_graph(graph, entry)
     {tree, cut?} = cut_tree(method, depth, by_id, graph)
-    {entry_frames, runs} = entry_frames(element, method, depth, by_id, graph)
+    {entry_frames, runs} = entry_frames(entry, depth, by_id, graph)
     {tree, cut?} = if runs == :never, do: {[], false}, else: {tree, cut?}
     first = class_of(method, by_id)
 
@@ -1123,7 +1129,7 @@ defmodule SdmapUml.Sequence do
     graph = graph(element, calls, crossings, dispatches, builders, aspects)
     graph = entry_graph(graph, entry)
     {tree, _cut?} = cut_tree(method, depth, by_id, graph)
-    {entry_frames, runs} = entry_frames(element, method, depth, by_id, graph)
+    {entry_frames, runs} = entry_frames(entry, depth, by_id, graph)
     tree = if runs == :never, do: [], else: tree
 
     [method | called([%{method: method, calls: tree, frames: entry_frames}])]
@@ -1158,12 +1164,19 @@ defmodule SdmapUml.Sequence do
 
   # The frames round the whole diagram: what intercepts the entry method
   # and the entry element (with side "in"), and whether they let it run.
-  defp entry_frames(_element, _method, _depth, _by_id, {_, _, _, _, nil, _}), do: {[], :always}
+  defp entry_frames(_entry, _depth, _by_id, {_, _, _, _, nil, _}), do: {[], :always}
 
-  defp entry_frames(element, method, depth, by_id, {_, _, _, _, aspects, _} = graph) do
+  defp entry_frames(%{method: method} = entry, depth, by_id, {_, _, _, _, aspects, _} = graph) do
     interceptors = interceptors(aspects)
-    contract = element.id |> interceptors.() |> Enum.filter(&(&1.attributes["side"] == "in"))
-    links = interceptors.(method.id) ++ contract
+
+    contract =
+      entry.element.id |> interceptors.() |> Enum.filter(&(&1.attributes["side"] == "in"))
+
+    at = Passing.entered(entry[:beans])
+
+    links =
+      Passing.through(interceptors.(method.id), at, nil, class_id(method, by_id)) ++ contract
+
     {_links, runs} = Index.runs(links)
     {frames, _} = frames(links, depth, [method.id], by_id, graph, 0)
     {frames, runs}

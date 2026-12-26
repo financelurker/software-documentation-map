@@ -41,7 +41,7 @@ defmodule SdmapCore.Query.Aspects do
   How the index is read (`t:SdmapSdk.Aspect.Index.access/0`), with an
   optional `resolve` that stands for `SdmapSdk.Aspect.Index.resolve/2`,
   such as one that keeps what it resolved, and `object`, which gives the
-  object that a method calls another on (`SdmapReach.Passing.find/1`).
+  object that a method calls another on (`SdmapReach.Passing.find/2`).
   """
   @type access :: %{
           required(:element) => (String.t() -> Element.t() | nil),
@@ -49,7 +49,7 @@ defmodule SdmapCore.Query.Aspects do
           required(:represented_by) => (String.t() -> [String.t()]),
           optional(:mapped_by) => (String.t() -> [String.t()]),
           optional(:resolve) => (String.t() -> [Link.t()]),
-          optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.object() | nil)
+          optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at())
         }
 
   @doc """
@@ -130,7 +130,7 @@ defmodule SdmapCore.Query.Aspects do
 
     links =
       if target.type == "function",
-        do: access |> resolve(target.id) |> Resolver.outside_in(),
+        do: access |> resolve(target.id) |> SdmapReach.Passing.through(nil, nil, target.parent),
         else: []
 
     {first, _place, later} = framed({link, target, false}, links, access)
@@ -347,7 +347,8 @@ defmodule SdmapCore.Query.Aspects do
   end
 
   defp object(%{object: object}, %Link{type: "calls"} = link), do: object.(link.from, link.to)
-  defp object(_access, _link), do: nil
+  defp object(_access, %Link{type: "calls"}), do: nil
+  defp object(_access, link), do: SdmapReach.Passing.entered(link.attributes["beans"])
 
   # `SdmapSdk.Aspect.Index.resolve/2`, or the access's own `resolve` if it
   # brings one (one that keeps what it resolved).

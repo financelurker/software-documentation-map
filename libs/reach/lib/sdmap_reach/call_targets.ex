@@ -45,7 +45,7 @@ defmodule SdmapReach.CallTargets do
       certain: Dispatch.certain(index, links),
       variants:
         Map.new(Dispatch.variants(index), fn {id, classes} -> {id, Enum.map(classes, & &1.id)} end),
-      passing: Passing.find(index)
+      passing: Passing.find(index, links)
     }
   end
 
@@ -96,13 +96,13 @@ defmodule SdmapReach.CallTargets do
   def variants(%__MODULE__{variants: variants}, by_id),
     do: Map.new(variants, fn {id, classes} -> {id, Enum.map(classes, &by_id[&1])} end)
 
-  @doc "The object that a method calls another on, as `SdmapReach.Passing.lookup/2` gives it."
+  @doc "What is known of the call of one method in another, as `SdmapReach.Passing.lookup/2` gives it."
   @spec object(t(), %{String.t() => Element.t()}) ::
-          (String.t(), String.t() -> Passing.object() | nil)
+          (String.t(), String.t() -> Passing.at())
   def object(%__MODULE__{passing: passing} = targets, by_id),
     do: Passing.lookup(passing, implementations(targets, by_id))
 
-  @doc "On which objects calls are made, as `SdmapReach.Passing.find/1` has them."
+  @doc "On which objects calls are made, as `SdmapReach.Passing.find/2` has them."
   @spec passing(t()) :: Passing.t()
   def passing(%__MODULE__{passing: passing}), do: passing
 end

@@ -298,7 +298,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   method or a contract (a class or a bean for its methods), what
   intercepts it, one line per place and interceptor from the outside in
   (by stage, then order): `intercepted`, the place, the code that runs,
-  stage and phase, mechanism, binding, pattern and order. For code that
+  stage and phase, mechanism, binding, pattern and order, and `on objects
+  of …` if it holds only for the objects of these classes. For code that
   intercepts (an advice method, a framework interceptor such as `aspect
   spring transaction`), where it runs, one `intercepts` line per method
   or contract. `--limit` cuts each list; a last line says how many more.

@@ -73,4 +73,45 @@ defmodule SdmapJavaFlow.TypesTest do
              Map.put(a.("lib.X"), "inherited", "unknown")
            ]
   end
+
+  test "a class inherits the nearest methods with code, each once" do
+    top = class("a.Top", %{})
+    base = class("a.Base", %{"super" => "a.Top"})
+    api = class("a.Api", %{"kind" => "interface"})
+    sub = class("a.Sub", %{"super" => "a.Base", "interfaces" => ["a.Api"]})
+
+    methods =
+      for {class, name, access} <- [
+            {top, "above", "public"},
+            {top, "again", "public"},
+            {top, "hidden", "private"},
+            {top, "<init>", "public"},
+            {base, "again", "public"},
+            {base, "own", "public"},
+            {base, "todo", "abstract"},
+            {base, "util", "static"},
+            {api, "again", "public"},
+            {api, "todo", "public"},
+            {api, "more", "public"},
+            {sub, "own", "public"}
+          ] do
+        key = "#{class.key}##{name}()V"
+        a = %{"access" => [access]}
+
+        %Element{
+          id: key,
+          type: "function",
+          key: key,
+          name: name,
+          parent: class.id,
+          attributes: a,
+          source: "s"
+        }
+      end
+
+    java = Classes.index([top, base, api, sub], methods)
+
+    assert for(m <- Classes.inherited(java, sub), do: m.key) ==
+             ["a.Api#more()V", "a.Base#again()V", "a.Top#above()V"]
+  end
 end

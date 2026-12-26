@@ -21,7 +21,7 @@ defmodule SdmapCore.Query.Dispatched do
   (`SdmapReach.Dispatch.certain/2`), which `certain/1` reads.
 
   A third one, on any `calls` link, is the object that the call is made
-  on (`SdmapReach.Passing.find/1`), which `objects/1` reads: it decides
+  on (`SdmapReach.Passing.find/2`), which `objects/1` reads: it decides
   whether the call passes a proxy.
   """
 

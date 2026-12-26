@@ -177,4 +177,76 @@ defmodule SdmapReach.PassingTest do
       attributes: attributes
     )
   end
+
+  describe "a link for the objects of some classes" do
+    # Base.run() is inherited by the beans A and B and by C, which is
+    # none. User has a field for each, one for Base with A or B, and one
+    # that nothing in sight fills. The audit runs for objects of A.
+    defp objects(nodes) do
+      base = class("x.Base")
+      run = method(base, "run")
+      subs = for n <- ~w(A B C), do: class("x." <> n, %{"super" => "x.Base"})
+      user = class("x.User")
+      go = method(user, "go", flow(nodes))
+      audit = method(class("x.Audit"), "audit")
+
+      points = [
+        %{"field" => "a", "beans" => ["x.A"]},
+        %{"field" => "b", "beans" => ["x.B"]},
+        %{"field" => "both", "beans" => ["x.A", "x.B"]}
+      ]
+
+      link =
+        Aspect.intercepts(audit.id, run.id,
+          phase: "before",
+          mechanism: "proxy",
+          scope: %{"objects" => ["x.A"]}
+        )
+
+      links = [
+        Link.new("injects", user.id, base.id, %{"points" => points}),
+        Link.new("calls", go.id, run.id, %{"dispatch" => true}),
+        link
+      ]
+
+      {[base, run, user, go, audit | subs], links, link, go, run}
+    end
+
+    defp run(on),
+      do: %{"kind" => "call", "method" => "x.Base#run()V", "dispatch" => true, "on" => on}
+
+    defp passes(nodes) do
+      {elements, links, link, go, run} = objects(nodes)
+      targets = CallTargets.find(elements, links)
+      assert CallTargets.find(Enum.reverse(elements), Enum.reverse(links)) == targets
+      at = CallTargets.object(targets, Map.new(elements, &{&1.id, &1})).(go.id, run.id)
+      Passing.passes(link, at, go.parent, run.parent)
+    end
+
+    test "holds for a call if the object is of one of them" do
+      assert passes([run(held("a"))]) == :yes
+      assert passes([run(held("b"))]) == :no
+      assert passes([run(held("both"))]) == :maybe
+      assert passes([run(held("a")), run(held("b"))]) == :maybe
+      assert passes([run(%{"parameter" => 0})]) == :maybe
+      # Not where the call does not pass the proxy at all.
+      assert passes([create("x.A"), run(%{"node" => 1})]) == :no
+    end
+
+    test "may hold where the map does not tell the object" do
+      direct = Map.delete(run(held("a")), "dispatch")
+      assert passes([direct]) == :maybe
+      assert passes([]) == :maybe
+    end
+
+    test "holds for a contract by the beans it enters the method on" do
+      {_, _, link, _, run} = objects([])
+      entered = &Passing.passes(link, Passing.entered(&1), nil, run.parent)
+      assert entered.(["x.A"]) == :yes
+      assert entered.(["x.B"]) == :no
+      assert entered.(["x.A", "x.B"]) == :maybe
+      assert entered.(nil) == :maybe
+      assert [%{attributes: %{"heuristic" => true}}] = Passing.through([link], nil, nil, nil)
+    end
+  end
 end

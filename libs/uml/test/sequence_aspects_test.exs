@@ -388,6 +388,31 @@ defmodule SdmapUml.SequenceAspectsTest do
     assert frames.([self, this]) == [false, true]
   end
 
+  test "a frame names the classes it holds for, and is possible for unknown objects" do
+    {elements, links} = shop()
+    [handle, audit] = for n <- ["handle()", "audit()"], do: named(elements, n)
+    scope = %{"objects" => ~w(p.A p.B p.C p.D)}
+    link = Aspect.intercepts(audit.id, handle.id, phase: "before", scope: scope)
+
+    frames = fn beans ->
+      links =
+        for l <- links do
+          if l.type == "exposes", do: %{l | attributes: %{"beans" => beans}}, else: l
+        end
+
+      {_, _, text} = diagram(elements, [link | links], 1)
+      for line <- body(text), line =~ "on objects of", do: line
+    end
+
+    assert [frame] = frames.(["p.A"])
+    assert frame =~ "Audit.audit"
+    assert frame =~ "on objects of A, B, C, 1 more"
+    refute frame =~ "possible"
+    assert [frame] = frames.(["p.A", "p.E"])
+    assert frame =~ "Audit.audit #40;possible#41;"
+    assert frames.(["p.E"]) == []
+  end
+
   defp named(elements, name), do: Enum.find(elements, &(&1.name == name))
 
   test "a call that code makes before and after it goes on is there twice" do

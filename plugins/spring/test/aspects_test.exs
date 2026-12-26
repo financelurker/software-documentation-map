@@ -133,6 +133,65 @@ defmodule SdmapSpring.AspectsTest do
     assert warnings(c, n) == [{@a <> "AdminService", "@RolesAllowed"}]
   end
 
+  test "an inherited method goes by the class that declares it, for @Async by the bean" do
+    # MailService inherits the methods of PlainBase, as CatalogService does.
+    target = fn annotated, annotation, interceptor ->
+      elements =
+        aspects_app_elements()
+        |> Enum.map(fn
+          %Element{type: "unit", key: @a <> name} = e
+          when name in ~w(MailService CatalogService) ->
+            put_in(e.attributes["super"], @a <> "PlainBase")
+
+          e ->
+            e
+        end)
+        |> Enum.concat(plain_base())
+        |> annotate(annotated, &[%{"type" => annotation, "values" => %{}} | &1])
+
+      {c, n} = analyze(elements)
+
+      for {@a <> "PlainBase" <> to, a} <- intercepts(c, n, interceptor),
+          do: {to, a["scope"]["objects"]}
+    end
+
+    tx = "org.springframework.transaction.annotation.Transactional"
+    async = "org.springframework.scheduling.annotation.Async"
+    assert target.("MailService", tx, @tx) == []
+    # On the class itself, the link stands for all its methods.
+    assert target.("PlainBase", tx, @tx) == [{"", nil}]
+
+    assert target.("MailService", async, "aspect spring async") == [
+             {"#ping()V", [@a <> "MailService"]}
+           ]
+
+    assert target.("PlainBase", async, "aspect spring async") == [{"", nil}]
+  end
+
+  # A class with a method, without annotations.
+  defp plain_base do
+    like = &Enum.find(aspects_app_elements(), fn e -> e.type == &1 and e.key == @a <> &2 end)
+    class = like.("unit", "MailService")
+    method = like.("function", "MailService#sendNow(Ljava/lang/String;)V")
+    attributes = Map.put(class.attributes, "annotations", [])
+
+    base =
+      Element.new("unit", class.source, @a <> "PlainBase",
+        name: "PlainBase",
+        parent: class.parent,
+        attributes: attributes
+      )
+
+    ping =
+      Element.new("function", class.source, base.key <> "#ping()V",
+        name: "ping()",
+        parent: base.id,
+        attributes: Map.merge(method.attributes, %{"descriptor" => "()V", "parameters" => []})
+      )
+
+    [base, ping]
+  end
+
   test "creates the interceptor in the group aspects of the artifact" do
     {c, _n} = analyze()
     tx = Enum.find(c.elements, &(&1.key == @tx))

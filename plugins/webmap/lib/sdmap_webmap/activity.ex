@@ -1173,7 +1173,7 @@ defmodule SdmapWebmap.Activity do
 
         placement = placement(method, env)
 
-        {activity, helpers, requests} =
+        {activity, helpers, {requests, objects}} =
           activity(nodes, flow, attributes, Map.put(env, :caller, method), own, placement)
 
         activity =
@@ -1182,7 +1182,7 @@ defmodule SdmapWebmap.Activity do
             effects -> Map.put(activity, "effects", effects_json(effects, env))
           end
 
-        activity = with_aspects(activity, method, env, requests)
+        activity = with_aspects(activity, method, env, {requests, objects})
 
         case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
           [] ->
@@ -1214,11 +1214,11 @@ defmodule SdmapWebmap.Activity do
   # `[node, effect, frames]` for each direct effect of a call that leaves
   # code with any, by its place in the node's effects (node -1 for those
   # of the activity). Left out where there are none.
-  defp with_aspects(activity, method, env, requests) do
+  defp with_aspects(activity, method, env, {requests, objects}) do
     case Map.get(env, :aspects) do
       %{methods: m, contracts: c} = index
       when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 ->
-        calls = calls(activity, method, index, env, requests)
+        calls = calls(activity, method, index, env, {requests, objects})
         {activity, nodes} = activity |> marked(calls) |> with_steps(calls, env)
 
         framed(
@@ -1257,7 +1257,10 @@ defmodule SdmapWebmap.Activity do
     at = length(activity["nodes"])
 
     {framed, {_at, steps, alone}} =
-      for {i, [_ | _] = frames, runs} <- calls, reduce: {[], {at, [], %{}}} do
+      for {i, frames, runs} <- calls, frames != [], reduce: {[], {at, [], %{}}} do
+        {framed, {at, steps, alone}} when frames == :none ->
+          {framed, {at, steps, Map.put(alone, i, runs)}}
+
         {framed, {at, steps, alone}} ->
           {frames, {next, steps}} = Enum.map_reduce(frames, {at, steps}, &frame_json(&1, &2, env))
           alone = if next == at, do: alone, else: Map.put(alone, i, runs)
@@ -1265,7 +1268,7 @@ defmodule SdmapWebmap.Activity do
       end
 
     nodes =
-      if steps == [],
+      if alone == %{},
         do: activity["nodes"],
         else:
           (activity["nodes"]
@@ -1329,14 +1332,19 @@ defmodule SdmapWebmap.Activity do
 
   # The calls that something may intercept, with their frames. A call that
   # makes a request (see `request/3`) is no call of its handler's method:
-  # its frames are those of what it leaves by.
-  defp calls(activity, method, index, env, requests) do
+  # its frames are those of what it leaves by. A call in the branch for a
+  # class of object (`objects`) has the frames for that class.
+  defp calls(activity, method, index, env, {requests, objects}) do
     for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
         kind == "action" and is_integer(target) and not MapSet.member?(requests, i),
         callee = env.ids[target],
         callee != nil do
-      {frames, runs} = Aspects.call(index, callee, parent_of(callee, env), method, & &1)
-      {i, frames, runs}
+      {frames, runs} =
+        Aspects.call(index, callee, parent_of(callee, env), method, & &1, objects[i])
+
+      # The other branches may have frames: this one shows only its own.
+      free? = frames == [] and is_map_key(objects, i) and is_map_key(index.methods, callee)
+      {i, if(free?, do: :none, else: frames), runs}
     end
   end
 
@@ -1403,7 +1411,7 @@ defmodule SdmapWebmap.Activity do
           do: {f, t, loop_guard(nodes[f], guard(e))}
 
     {nodes, edges} = own_ends(nodes, edges)
-    {nodes, edges, flow} = branch(nodes, edges, flow)
+    {nodes, edges, flow, objects} = branch(nodes, edges, flow)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
     graph = detach(graph)
@@ -1430,7 +1438,8 @@ defmodule SdmapWebmap.Activity do
           into: MapSet.new(),
           do: j
 
-    {activity, helpers(kept, graph), requests}
+    objects = for {i, key} <- objects, is_map_key(index, i), into: %{}, do: {index[i], key}
+    {activity, helpers(kept, graph), {requests, objects}}
   end
 
   # Where the method's requests and publications are made (see
@@ -1582,7 +1591,7 @@ defmodule SdmapWebmap.Activity do
 
       handlers ->
         {:dispatch, line, contract <> mark,
-         for({h, _} <- handlers, do: {class_label(h, env), request.(h)})}
+         for({h, _} <- handlers, do: {class_label(h, env), request.(h), nil})}
     end
   end
 
@@ -2036,7 +2045,9 @@ defmodule SdmapWebmap.Activity do
       targets ->
         branches =
           for {class, m} <- targets,
-              do: {branch_label(class, m, env), branch_node(n, class, m, env, own)}
+              do:
+                {branch_label(class, m, env), branch_node(n, class, m, env, own),
+                 class && class.key}
 
         {:dispatch, line(n), call_label(n, key, target, env), branches}
     end
@@ -2971,14 +2982,15 @@ defmodule SdmapWebmap.Activity do
     nodes
     |> Enum.filter(fn {_i, n} -> elem(n, 0) == :dispatch end)
     |> Enum.sort()
-    |> Enum.reduce({nodes, edges, flow}, fn {i, {:dispatch, line, label, branches}},
-                                            {nodes, edges, flow} ->
+    |> Enum.reduce({nodes, edges, flow, %{}}, fn {i, {:dispatch, line, label, branches}},
+                                                 {nodes, edges, flow, objects} ->
       first = (nodes |> Map.keys() |> Enum.max()) + 1
       merge = first + length(branches)
       numbered = Enum.with_index(branches, first)
 
       nodes =
-        Enum.reduce(numbered, Map.put(nodes, i, {:decision, line, label}), fn {{_, n}, j}, acc ->
+        Enum.reduce(numbered, Map.put(nodes, i, {:decision, line, label}), fn {{_, n, _}, j},
+                                                                              acc ->
           Map.put(acc, j, n)
         end)
         |> Map.put(merge, {:merge})
@@ -2988,10 +3000,11 @@ defmodule SdmapWebmap.Activity do
           {^i, t, g} -> {merge, t, g}
           edge -> edge
         end) ++
-          Enum.flat_map(numbered, fn {{guard, _}, j} -> [{i, j, guard}, {j, merge, nil}] end)
+          Enum.flat_map(numbered, fn {{guard, _, _}, j} -> [{i, j, guard}, {j, merge, nil}] end)
 
       added = Enum.map(numbered, &elem(&1, 1)) ++ [merge]
-      {nodes, edges, Map.update(flow, "regions", [], &add_to_regions(&1, i, added))}
+      objects = for {{_, _, key}, j} <- numbered, key != nil, into: objects, do: {j, key}
+      {nodes, edges, Map.update(flow, "regions", [], &add_to_regions(&1, i, added)), objects}
     end)
   end
 

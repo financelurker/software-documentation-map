@@ -20,7 +20,9 @@ defmodule SdmapSdk.Aspect.Index do
   with `represented_by`, to the methods of classes that a component with
   all these attribute values represents, such as the Spring beans in a
   package; with `methods`, to the methods that `counts?/2` keeps, such as
-  those a proxy reaches.
+  those a proxy reaches. With `objects`, a link stands for its method only
+  where that runs on objects of these classes, which the place that runs
+  it decides, not this index.
 
   `resolve/2` answers the backward question through an `t:access/0`, for
   readers that do not hold the whole map, the same as `interceptors/2`.
@@ -219,7 +221,7 @@ defmodule SdmapSdk.Aspect.Index do
     represented_by = scope["represented_by"]
     methods = scope["methods"]
 
-    (represented_by != nil or methods != nil) and
+    narrows?(scope) and
       (represented_by == nil or
          represented_via?(lookup, access.represented_by, method, represented_by)) and
       (methods == nil or counts?(method, methods))
@@ -404,12 +406,16 @@ defmodule SdmapSdk.Aspect.Index do
     represented_by = scope["represented_by"]
     methods = scope["methods"]
 
-    (represented_by != nil or methods != nil) and
+    narrows?(scope) and
       (represented_by == nil or represented?(index, method, represented_by)) and
       (methods == nil or counts?(index.by_id[method], methods))
   end
 
   defp in_scope?(_index, _method, _scope), do: false
+
+  # Whether a scope names something that this version knows.
+  defp narrows?(scope),
+    do: Enum.any?(["represented_by", "methods", "objects"], &(scope[&1] != nil))
 
   defp represented?(index, method, wanted) when map_size(wanted) > 0 do
     case index.by_id[method] do

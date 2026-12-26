@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Passing` also decides by the class of the object, for links
+  that hold only for the objects of some classes (`scope.objects`).
+  `entered/1` does so for a method that a contract enters.
 - `SdmapReach.Passing`: on which object each call is made, and so whether it
   passes the code that a proxy puts round the called method.
   `SdmapReach.CallTargets.object/2` has it for every reader of a map.

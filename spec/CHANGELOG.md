@@ -115,6 +115,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- An `intercepts` link to a method may have `scope.objects`: the classes for
+  whose objects the interceptor runs, where only some of the classes that
+  inherit the method have it. The schema of the map has the new, optional
+  field; maps without it stay valid.
 - The new optional attribute `receives` of the node of a lambda in a
   `control_flow` lists what the call that gets the lambda gives it, one
   value for each of its parameters. "Narrowing a dispatched call" reads it.

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query aspects` names the classes for whose objects an aspect on an
+  inherited method runs, if not for all (`on objects of …`); `sdmap diagram`
+  shows it only for calls on these.
 - `sdmap query impact` and `path` show what an aspect does before a method,
   what the method does and what the aspect does afterwards in this order.
   A path to an effect of the method no longer leaves out the aspect.

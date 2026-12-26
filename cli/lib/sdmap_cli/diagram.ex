@@ -332,7 +332,12 @@ defmodule SdmapCli.Diagram do
         link.type in @entry_links,
         method = Index.element(index, link.from),
         method != nil and method.type == "function" do
-      %{element: element, method: method, calls: Map.get(link.attributes, "calls")}
+      %{
+        element: element,
+        method: method,
+        calls: Map.get(link.attributes, "calls"),
+        beans: Map.get(link.attributes, "beans")
+      }
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
     |> Enum.sort_by(&{&1.element.name, &1.element.id, &1.method.id})
@@ -531,7 +536,7 @@ defmodule SdmapCli.Diagram do
   end
 
   # The objects that the calls among links are made on, as
-  # `SdmapReach.Passing.find/1` has them from the whole map.
+  # `SdmapReach.Passing.find/2` has them from the whole map.
   defp objects(index, links) do
     for %{type: "calls"} = l <- links,
         object = Index.object(index, l.from, l.to),

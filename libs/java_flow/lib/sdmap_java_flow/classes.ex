@@ -64,6 +64,30 @@ defmodule SdmapJavaFlow.Classes do
   @spec methods(t(), Element.t()) :: [Element.t()]
   def methods(java, class), do: Map.get(java.methods_of, class.id, [])
 
+  @doc """
+  The methods with code that a class inherits, each once, sorted by key:
+  those of its super classes, nearest first, then the `default` methods of
+  its interfaces, that neither the class nor a nearer one declares.
+  """
+  @spec inherited(t(), Element.t()) :: [Element.t()]
+  def inherited(java, class) do
+    {interfaces, classes} =
+      java |> hierarchy(class) |> Enum.split_with(&(&1.attributes["kind"] == "interface"))
+
+    own = for m <- methods(java, class), into: %{}, do: {signature(m), nil}
+
+    for(c <- classes ++ interfaces, c.id != class.id, m <- methods(java, c), do: m)
+    |> Enum.reduce(own, &Map.put_new(&2, signature(&1), &1))
+    |> Map.values()
+    |> Enum.filter(&(&1 != nil and inherits?(&1)))
+    |> Enum.sort_by(& &1.key)
+  end
+
+  defp inherits?(%Element{attributes: a} = method) do
+    not String.starts_with?(signature(method), "<") and
+      Enum.all?(~w(abstract private static), &(&1 not in (a["access"] || [])))
+  end
+
   @doc "The method with the key `Class#name(descriptor)`, or `nil` if the map has none."
   @spec method(t(), String.t()) :: Element.t() | nil
   def method(java, key) do

@@ -326,6 +326,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The frame of an aspect on an inherited method is there only for calls on
+  objects it holds for, as possible where their class is not known, and
+  names these classes (`on objects of …`).
 - A sequence diagram shows what an aspect calls before and after it goes
   on to the call it intercepts, in the frame of the aspect. The sequence
   of `@Around` advice itself shows the methods that run where it goes on:

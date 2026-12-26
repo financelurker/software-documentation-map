@@ -70,7 +70,7 @@ defmodule SdmapCore.MapCacheTest do
     [header, body] =
       dir |> Path.join("sdmap/cache/" <> name) |> File.read!() |> String.split("\n", parts: 2)
 
-    assert %{"format" => 6, "key" => key, "sha256" => digest} = JSON.decode!(header)
+    assert %{"format" => 7, "key" => key, "sha256" => digest} = JSON.decode!(header)
     assert header == SdmapSpec.CanonicalJson.encode!(JSON.decode!(header))
     assert name == "map-#{key}.bin"
     assert digest == :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Aspects, `@Transactional`, `@Async` and the other concerns also have links
+  to the methods that beans inherit, `default` methods of interfaces
+  included, as Spring applies them. If one does not hold for all the beans
+  that run the method, the link names their classes (`scope.objects`).
 - `@Around` advice says whether it calls `proceed()` always, under a
   condition (`proceeds: possible`) or never (`proceeds: never`), also in a
   lambda or a method that it hands the join point to; `@Before` advice that

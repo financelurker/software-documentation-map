@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Aspects.objects/1`: the classes that an interceptor holds for,
+  if it does not hold for all, also in the detail of its frame. An entry
+  of a sequence diagram may have the `beans` of its link.
 - `SdmapUml.Mermaid.escape_wrapped/1` for the labels of frames, which
   Mermaid wraps. `SdmapUml.Sequence.dispatches/4` for a part of a map.
 

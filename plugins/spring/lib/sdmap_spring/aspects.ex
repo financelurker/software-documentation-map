@@ -56,7 +56,13 @@ defmodule SdmapSpring.Aspects do
 
   Where an annotation stands, nearest first, as Spring looks it up: the
   method, the class or one of its super classes, the method as an
-  interface or super class declares it, an interface. Each kind of
+  interface or super class declares it, an interface. For a method that a
+  bean inherits, that class is the one that declares it, not the bean's:
+  `@Transactional` on a subclass does not hold for the methods of its super
+  class. Only `@Async`, Spring 7's `@Retryable` and `@ConcurrencyLimit`,
+  and `@Validated` are looked up on the bean's class then too; a link that
+  holds only for some of the beans that run the method names their classes
+  (`scope.objects`). Each kind of
   annotation is looked up on its own (so a method's `@PreAuthorize` and
   its class's `@Secured` both hold), and may be a meta-annotation of an
   annotation of the artifact (such as `@ReadOnlyTx`). `@Validated` counts
@@ -206,10 +212,8 @@ defmodule SdmapSpring.Aspects do
     beans = bean_classes(java, classes)
     setups = switches(java, classes, values)
 
-    found =
-      Enum.flat_map(concerns(), fn concern ->
-        concern_links(java, beans, concern, setups)
-      end)
+    inherited = inherited(java, beans)
+    found = Enum.flat_map(concerns(), &concern_links(java, {beans, inherited}, &1, setups))
 
     repositories = Enum.filter(classes, &Data.jpa_repository?(java, &1))
 
@@ -299,7 +303,9 @@ defmodule SdmapSpring.Aspects do
   # Each concern has rules: a kind of annotation that Spring looks up on
   # its own, the switch that turns it on, how to read its settings from a
   # list of annotations, and optionally how to refine them for a method
-  # (nil if it does not apply) and where it may stand (`level: :class`).
+  # (nil if it does not apply) and where it may stand (`level: :class`). For
+  # a method that a bean inherits, Spring looks at the class that declares
+  # it, or with `inherited: :object` at the class of the bean.
   defp concerns do
     [
       %{
@@ -310,7 +316,7 @@ defmodule SdmapSpring.Aspects do
       %{
         concern: "async",
         name: "Asynchronous execution",
-        rules: [%{switch: :async, label: "@Async", read: &async/2}]
+        rules: [%{switch: :async, label: "@Async", read: &async/2, inherited: :object}]
       },
       %{
         concern: "caching",
@@ -324,13 +330,20 @@ defmodule SdmapSpring.Aspects do
         name: "Retries",
         rules: [
           %{switch: :retry, label: "@Retryable", read: &spring_retry/2, refine: &recover/4},
-          %{switch: :resilience, label: "@Retryable", read: &core_retry/2}
+          %{switch: :resilience, label: "@Retryable", read: &core_retry/2, inherited: :object}
         ]
       },
       %{
         concern: "rate_limit",
         name: "Concurrency limits",
-        rules: [%{switch: :resilience, label: "@ConcurrencyLimit", read: &concurrency_limit/2}]
+        rules: [
+          %{
+            switch: :resilience,
+            label: "@ConcurrencyLimit",
+            read: &concurrency_limit/2,
+            inherited: :object
+          }
+        ]
       },
       %{
         concern: "security",
@@ -356,6 +369,7 @@ defmodule SdmapSpring.Aspects do
             read: &validated/2,
             refine: &constrained/4,
             level: :class,
+            inherited: :object,
             applies?: &validates?/2
           }
         ]
@@ -451,6 +465,16 @@ defmodule SdmapSpring.Aspects do
   """
   @spec reachable?(Java.t(), Element.t(), Element.t(), reach()) :: boolean()
   def reachable?(java, class, method, setup), do: reachable?(java, class, method, setup, [])
+
+  @doc """
+  The methods that a proxy as `setup` says reaches on a bean of `class`:
+  its own, then those it inherits, each sorted by key.
+  """
+  @spec reached(Java.t(), Element.t(), reach()) :: [Element.t()]
+  def reached(java, class, setup) do
+    methods = Java.methods(java, class) ++ Java.inherited(java, class)
+    Enum.filter(methods, &reachable?(java, class, &1, setup))
+  end
 
   # The setup of the first class with the switch annotation `type` whose
   # attribute `flag` (if any) is on, by default if `default`.
@@ -658,43 +682,84 @@ defmodule SdmapSpring.Aspects do
 
   # The links of a concern, as {concern, target id, options}: to a class
   # if every method its proxy reaches has the same settings and the class
-  # itself is annotated, else to each method.
-  defp concern_links(java, beans, concern, setups) do
-    rules = Enum.filter(concern.rules, &(setups[&1.switch] != nil))
-
-    index = if rules != [], do: Index.new(java.by_id, [])
-
-    for class <- beans,
-        rules != [],
-        Enum.any?(rules, &annotated?(java, class, &1)),
-        {to, settings, setup} <- class_links(java, index, class, rules, setups),
-        do: {concern.concern, to, options(concern, settings, setup, to == class.id)}
-  end
-
-  defp class_links(java, index, class, rules, setups) do
-    found =
-      for m <- Java.methods(java, class),
-          {settings, setup} = effective(java, class, m, rules, setups),
-          reachable?(java, class, m, setup, rules),
-          do: {m, settings, setup}
-
-    own? = Enum.any?(rules, &(&1.read.(java, Java.annotations(class)) != nil))
-
-    ids = for {m, _, _} <- found, do: m.id
-
-    case Enum.uniq_by(found, fn {_m, settings, setup} -> {settings, setup} end) do
-      [{_m, settings, setup}] when own? and settings != nil ->
-        if covers?(index, class.id, ids, setup),
-          do: [{class.id, settings, setup}],
-          else: per_method(found)
-
-      _ ->
-        per_method(found)
+  # itself is annotated, else to each method. A method that several beans
+  # inherit gets one link, which names the classes of the beans it is for
+  # (`scope.objects`) if these are not all that run it.
+  defp concern_links(java, {beans, inherited}, concern, setups) do
+    case Enum.filter(concern.rules, &(setups[&1.switch] != nil)) do
+      [] -> []
+      rules -> concern_links(java, beans, inherited, concern, rules, setups)
     end
   end
 
-  defp per_method(found),
-    do: for({m, settings, setup} <- found, settings != nil, do: {m.id, settings, setup})
+  defp concern_links(java, beans, inherited, concern, rules, setups) do
+    index = Index.new(java.by_id, [])
+    annotated = Enum.filter(beans, fn class -> Enum.any?(rules, &annotated?(java, class, &1)) end)
+
+    methods =
+      for class <- annotated,
+          m <- Java.methods(java, class) ++ inherited.of[class.id],
+          {settings, setup} = effective(java, class, m, rules, setups),
+          reachable?(java, class, m, setup, rules),
+          do: {m, {class.key, settings, setup}}
+
+    by_class =
+      methods
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.map(fn {m, found} -> {m, shared(found, Map.get(inherited.running, m.id, []))} end)
+      |> Enum.sort_by(fn {m, _} -> m.key end)
+      |> Enum.group_by(fn {m, _} -> m.parent end)
+
+    for {class_id, found} <- Enum.sort(by_class),
+        {to, {settings, setup, scope}} <- class_links(java, index, class_id, found, rules),
+        do: {concern.concern, to, options(concern, settings, setup, scope)}
+  end
+
+  # What holds for a method on the beans that run it: the settings, the
+  # setup and, if it is not for all of them, the classes of those it is for.
+  # Where their settings differ, those of the first by its name.
+  defp shared(found, running) do
+    case found |> Enum.reject(fn {_, settings, _} -> settings == nil end) |> Enum.sort() do
+      [] ->
+        {_, nil, setup} = hd(found)
+        {nil, setup, nil}
+
+      [{_, settings, setup} | _] = chosen ->
+        keys = Enum.map(chosen, &elem(&1, 0))
+        {settings, setup, if(running -- keys != [], do: %{"objects" => keys})}
+    end
+  end
+
+  # The methods that each bean inherits, by its id (`of`), and the keys of
+  # the classes of all beans that run each of these methods (`running`).
+  defp inherited(java, beans) do
+    of = Map.new(beans, &{&1.id, Java.inherited(java, &1)})
+    keys = MapSet.new(beans, & &1.key)
+    methods = for class <- beans, m <- of[class.id], do: {m, class.key}
+
+    running =
+      for {m, inheriting} <- Enum.group_by(methods, &elem(&1, 0), &elem(&1, 1)), into: %{} do
+        owner = m.key |> String.split("#") |> hd()
+        {m.id, if(owner in keys, do: [owner | inheriting], else: inheriting)}
+      end
+
+    %{of: of, running: running}
+  end
+
+  defp class_links(java, index, class_id, found, rules) do
+    annotations = Java.annotations(java.by_id[class_id])
+    own? = Enum.any?(rules, &(&1.read.(java, annotations) != nil))
+    ids = for {m, _} <- found, do: m.id
+
+    with true <- own?,
+         [{settings, setup, nil}] when settings != nil <-
+           found |> Enum.uniq_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 1)),
+         true <- covers?(index, class_id, ids, setup) do
+      [{class_id, {settings, setup, %{"methods" => method_scope(setup)}}}]
+    else
+      _ -> for {m, {settings, _, _} = how} <- found, settings != nil, do: {m.id, how}
+    end
+  end
 
   # The settings of a method by every rule, merged, and the setup of the
   # first rule that gives some (of the first rule if none gives any).
@@ -702,7 +767,7 @@ defmodule SdmapSpring.Aspects do
     rules
     |> Enum.map(fn rule ->
       settings =
-        case lookup(java, class, method, rule) do
+        case lookup(java, looked_at(java, class, method, rule), method, rule) do
           nil -> nil
           found -> refine(rule, java, class, method, found)
         end
@@ -718,6 +783,9 @@ defmodule SdmapSpring.Aspects do
         {Enum.reduce(all, %{}, fn {s, _}, acc -> Map.merge(acc, s, &merge/3) end), setup}
     end
   end
+
+  defp looked_at(_java, class, _method, %{inherited: :object}), do: class
+  defp looked_at(java, _class, method, _rule), do: java.by_id[method.parent]
 
   defp merge(_key, a, b) when is_list(a) and is_list(b), do: Enum.sort(Enum.uniq(a ++ b))
   defp merge(_key, _a, b), do: b
@@ -841,7 +909,7 @@ defmodule SdmapSpring.Aspects do
     Index.places(index, link) == Enum.sort(ids)
   end
 
-  defp options(concern, settings, setup, class?) do
+  defp options(concern, settings, setup, scope) do
     phase = if concern[:phase], do: concern.phase.(settings), else: "around"
     order = setup.order || RuleBeans.order(settings)
 
@@ -854,7 +922,7 @@ defmodule SdmapSpring.Aspects do
       if(order, do: [order: order], else: []) ++
       if(setup.heuristic, do: [heuristic: true], else: []) ++
       if(settings == %{}, do: [], else: [settings: %{concern.concern => settings}]) ++
-      if(class?, do: [scope: %{"methods" => method_scope(setup)}], else: [])
+      if(scope, do: [scope: scope], else: [])
   end
 
   ## Reading annotations: each returns the settings (a map) or nil

@@ -28,6 +28,11 @@ defmodule SdmapSpring.Aop do
   reaches in a class is selected, the link goes to the class; where that
   holds for every Spring component of a package (at least two), to the
   package, with `scope: {"represented_by": {"framework": "spring"}}`.
+  A method that a bean inherits, also a `default` method of an interface,
+  is selected as Spring does: `execution`, `within` and `@within` go by
+  the class that declares it, `bean`, `target` and `@target` by the bean.
+  If the pointcut does not select it for every bean that runs it, the link
+  names the classes of those beans (`scope.objects`).
   `order` comes from `@Order` on the aspect. A selection that depends on
   the run (`this`, `target`, `args`, `@target`, `@args`, or a declaring
   type that only a super-type matches), or on something not known, gives
@@ -246,21 +251,21 @@ defmodule SdmapSpring.Aop do
       |> Enum.split_with(&is_map_key(&1, :pointcut))
 
     types = Types.new(java)
-    {advices, places} = proceeds(java, types, advices)
+    {advices, steps} = proceeds(java, types, advices)
     throws? = Enum.any?(advices, &Pointcut.uses?(&1.pointcut, :throws))
     throws = if throws?, do: &throws(read, &1), else: fn _ -> %{} end
     returned? = Enum.any?(advices, &(&1.phase == "after_returning"))
     fails? = if returned?, do: &(not Reaching.returns?(&1)), else: fn _ -> false end
     targets = targets(java, beans, aspect_keys, setup, {throws, fails?})
-    packages = packages(java, targets, setup)
+    places = {packages(java, targets, setup), running(targets)}
     lookup = &Types.get(types, &1)
 
     {links, warnings} =
       advices
-      |> Enum.map(&advice_links(java, &1, targets, packages, lookup, setup))
+      |> Enum.map(&advice_links(java, &1, targets, places, lookup, setup))
       |> Enum.unzip()
 
-    {links |> List.flatten() |> unique() |> Enum.sort_by(&Link.sort_key/1), steps(places),
+    {links |> List.flatten() |> unique() |> Enum.sort_by(&Link.sort_key/1), steps(steps),
      not_beans ++ failed ++ List.flatten(warnings)}
   end
 
@@ -435,26 +440,47 @@ defmodule SdmapSpring.Aop do
 
   ## Join points
 
-  # The methods that the proxy reaches, as join points, by class; `whole`
-  # tells whether a link to the class stands for exactly these.
+  # The methods that the proxy reaches, also inherited ones, as join points,
+  # by the class of the bean; `whole` tells whether a link to the class
+  # stands for exactly its own.
   defp targets(java, beans, aspect_keys, setup, {throws, fails?}) do
     index = Index.new(java.by_id, [])
 
-    for class <- beans,
-        class.key not in aspect_keys,
-        methods =
-          Enum.filter(Java.methods(java, class), &Aspects.reachable?(java, class, &1, setup)),
-        methods != [] do
-      throws = throws.(class)
+    reached =
+      for class <- beans,
+          class.key not in aspect_keys,
+          methods = Aspects.reached(java, class, setup),
+          methods != [],
+          do: {class, methods}
+
+    # Each once, however many beans inherit it.
+    methods = for {_, methods} <- reached, m <- methods, uniq: true, do: m
+    owners = Enum.group_by(methods, & &1.parent)
+
+    join_points =
+      for {id, own} <- owners, throws = throws.(java.by_id[id]), m <- own, into: %{} do
+        {m.id, {m, join_point(m, throws)}}
+      end
+
+    failing = for m <- methods, fails?.(m), into: MapSet.new(), do: m.id
+
+    for {class, methods} <- reached do
+      own = for m <- methods, m.parent == class.id, do: m.id
 
       %{
         class: class,
         bean: Beans.bean_name(java, class),
-        methods: for(m <- methods, do: {m, join_point(m, throws)}),
-        failing: for(m <- methods, fails?.(m), into: MapSet.new(), do: m.id),
-        whole: Aspects.covers?(index, class.id, Enum.map(methods, & &1.id), setup)
+        methods: for(m <- methods, do: join_points[m.id]),
+        failing: failing,
+        whole: own != [] and Aspects.covers?(index, class.id, own, setup)
       }
     end
+  end
+
+  # The keys of the classes of the beans that each method runs for.
+  defp running(targets) do
+    for(%{class: class, methods: methods} <- targets, {m, _} <- methods, do: {m.id, class.key})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   defp join_point(m, throws) do
@@ -488,7 +514,7 @@ defmodule SdmapSpring.Aop do
 
   ## Links
 
-  defp advice_links(java, advice, targets, packages, lookup, setup) do
+  defp advice_links(java, advice, targets, places, lookup, setup) do
     case Pointcut.unsupported(advice.pointcut) do
       [] ->
         selected =
@@ -505,7 +531,7 @@ defmodule SdmapSpring.Aop do
           Enum.map(possible, &possible(advice, &1)) ++
             Enum.map(unresolved, &unresolved(advice, &1))
 
-        {links(java, advice, selected, packages, setup), warnings}
+        {links(java, advice, selected, places, setup), warnings}
 
       names ->
         {[], Enum.map(names, &unsupported(advice, &1))}
@@ -553,22 +579,44 @@ defmodule SdmapSpring.Aop do
   defp possibly(:yes), do: :maybe
   defp possibly(outcome), do: outcome
 
-  defp outcomes(pointcut, target, bean, lookup) do
-    reduced = Pointcut.on_class(pointcut, target.class.key, bean, lookup)
+  defp outcomes(pointcut, %{class: %{id: id, key: key}} = target, bean, lookup) do
+    own = Pointcut.on_class(pointcut, key, bean, lookup)
 
-    if Pointcut.none?(reduced),
-      do: [],
-      else: for({m, jp} <- target.methods, o = Pointcut.match(reduced, jp), o != :no, do: {m, o})
+    if Pointcut.none?(own) do
+      []
+    else
+      target.methods
+      |> Enum.chunk_by(fn {m, _} -> m.parent end)
+      |> Enum.flat_map(fn
+        [{%{parent: ^id}, _} | _] = methods ->
+          matched(own, methods)
+
+        [{m, _} | _] = methods ->
+          owner = m.key |> String.split("#") |> hd()
+          pointcut |> Pointcut.on_class(key, bean, lookup, owner) |> matched(methods)
+      end)
+    end
   end
+
+  defp matched(pointcut, methods),
+    do: for({m, jp} <- methods, o = Pointcut.match(pointcut, jp), o != :no, do: {m, o})
 
   # A link to a package (its Spring components) or a class where the
   # pointcut surely selects exactly the methods that the link stands for,
-  # or possibly each of a class, else a link to each selected method.
-  defp links(java, advice, selected, packages, setup) do
+  # or possibly each of a class, else a link to each selected method. A
+  # method that several beans run, by inheritance, gets one link, which
+  # names the classes of those it is selected for (`scope.objects`) if
+  # these are not all of them.
+  defp links(java, advice, selected, {packages, running}, setup) do
+    by_class = selected |> chosen(running) |> Enum.group_by(fn {m, _} -> m.parent end)
+    beans = MapSet.new(selected, fn {%{class: class}, _} -> class.id end)
+
+    inherited =
+      for {id, methods} <- by_class, id not in beans, {m, how} <- methods, do: {m, how}
+
     selected =
-      for {target, outcomes} <- selected,
-          outcomes = for({m, o} <- outcomes, not match?({:unresolved, _}, o), do: {m, o == :yes}),
-          outcomes != [],
+      for {target, _} <- selected,
+          [_ | _] = outcomes <- [Enum.sort_by(by_class[target.class.id] || [], &elem(&1, 0).key)],
           do: {target, outcomes, whole(target, outcomes)}
 
     whole = for {t, _, :yes} <- selected, do: t.class.id
@@ -582,23 +630,50 @@ defmodule SdmapSpring.Aop do
           link <- class_links(advice, s, setup),
           do: link
 
-    for(p <- packages, do: link(advice, p, setup, scope: scope)) ++ others
+    for(p <- packages, do: link(advice, p, setup, scope: scope)) ++
+      others ++ method_links(advice, inherited, setup)
   end
 
-  defp class_links(advice, {_, outcomes, nil}, setup),
-    do: for({m, sure?} <- outcomes, do: link(advice, m.id, setup, heuristic: not sure?))
+  # The selected methods, each with whether that is sure for all the beans
+  # it is selected for, and their classes if other beans run it too.
+  defp chosen(selected, running) do
+    chosen =
+      for {%{class: class}, outcomes} <- selected,
+          {m, o} <- outcomes,
+          not match?({:unresolved, _}, o),
+          do: {m, {class.key, o == :yes}}
+
+    chosen
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {m, beans} ->
+      keys = beans |> Enum.map(&elem(&1, 0)) |> Enum.sort()
+      objects = if length(keys) < length(running[m.id]), do: keys
+      {m, {Enum.all?(beans, &elem(&1, 1)), objects}}
+    end)
+  end
+
+  defp class_links(advice, {_, outcomes, nil}, setup), do: method_links(advice, outcomes, setup)
 
   defp class_links(advice, {%{class: class}, _, whole}, setup) do
     scope = %{"methods" => Aspects.method_scope(setup)}
     [link(advice, class.id, setup, scope: scope, heuristic: whole == :maybe)]
   end
 
+  defp method_links(advice, outcomes, setup) do
+    for {m, {sure?, objects}} <- outcomes do
+      scope = if objects, do: %{"objects" => objects}
+      link(advice, m.id, setup, heuristic: not sure?, scope: scope)
+    end
+  end
+
   # Whether one link to the class says the same as links to its methods.
   defp whole(target, outcomes) do
-    if target.whole and length(outcomes) == length(target.methods) do
+    own = Enum.count(target.methods, fn {m, _} -> m.parent == target.class.id end)
+
+    if target.whole and length(outcomes) == own do
       case outcomes |> Enum.map(&elem(&1, 1)) |> Enum.uniq() do
-        [true] -> :yes
-        [false] -> :maybe
+        [{true, nil}] -> :yes
+        [{false, nil}] -> :maybe
         _ -> nil
       end
     end
