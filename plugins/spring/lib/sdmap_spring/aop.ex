@@ -458,7 +458,10 @@ defmodule SdmapSpring.Aop do
     owners = Enum.group_by(methods, & &1.parent)
 
     join_points =
-      for {id, own} <- owners, throws = throws.(java.by_id[id]), m <- own, into: %{} do
+      for {_id, [first | _] = own} <- owners,
+          throws = throws.(Java.owner(java, first)),
+          m <- own,
+          into: %{} do
         {m.id, {m, join_point(m, throws)}}
       end
 

@@ -187,6 +187,13 @@ defmodule SdmapSpring.Java do
   @spec signature(Element.t()) :: String.t()
   defdelegate signature(method), to: Classes
 
+  @doc """
+  The class or interface that declares a method, also one of another
+  source, as `hierarchy/2` finds it.
+  """
+  @spec owner(t(), Element.t()) :: Element.t()
+  def owner(java, method), do: java.types[method.key |> String.split("#", parts: 2) |> hd()]
+
   @doc "The class and its super classes that belong to the artifact, nearest first."
   @spec super_classes(t(), Element.t()) :: [Element.t()]
   def super_classes(java, class), do: super_classes(java, class, %{})

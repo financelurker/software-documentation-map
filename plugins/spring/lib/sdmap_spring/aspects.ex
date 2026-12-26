@@ -746,8 +746,8 @@ defmodule SdmapSpring.Aspects do
     %{of: of, running: running}
   end
 
-  defp class_links(java, index, class_id, found, rules) do
-    annotations = Java.annotations(java.by_id[class_id])
+  defp class_links(java, index, class_id, [{method, _} | _] = found, rules) do
+    annotations = java |> Java.owner(method) |> Java.annotations()
     own? = Enum.any?(rules, &(&1.read.(java, annotations) != nil))
     ids = for {m, _} <- found, do: m.id
 
@@ -785,7 +785,7 @@ defmodule SdmapSpring.Aspects do
   end
 
   defp looked_at(_java, class, _method, %{inherited: :object}), do: class
-  defp looked_at(java, _class, method, _rule), do: java.by_id[method.parent]
+  defp looked_at(java, _class, method, _rule), do: Java.owner(java, method)
 
   defp merge(_key, a, b) when is_list(a) and is_list(b), do: Enum.sort(Enum.uniq(a ++ b))
   defp merge(_key, _a, b), do: b

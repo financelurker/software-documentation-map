@@ -168,6 +168,32 @@ defmodule SdmapSpring.AspectsTest do
     assert target.("PlainBase", async, "aspect spring async") == [{"", nil}]
   end
 
+  test "a method that a bean inherits from a class of another source" do
+    async = %{"type" => "org.springframework.scheduling.annotation.Async", "values" => %{}}
+    id = &SdmapSpec.Id.element_id(&1, "core", &2)
+
+    app =
+      Enum.map(aspects_app_elements(), &heir/1) |> annotate("MailService", &[async | &1])
+
+    core = Element.new("artifact", "core", "core", name: "core")
+    [class, method] = for e <- plain_base(), do: %{e | source: "core", id: id.(e.type, e.key)}
+    elements = [core, %{class | parent: core.id}, %{method | parent: class.id} | app]
+
+    input = aspects_app(elements)
+    sources = input.sources ++ [%{hd(input.sources) | id: "core"}]
+    read = fn _source, "artifact" -> input.read.(hd(sources).id, "artifact") end
+    {:ok, c} = Analyzer.analyze(%{input | sources: sources, read: read})
+    n = Map.new(elements ++ c.elements, &{&1.id, label(&1)})
+
+    assert %{(@a <> "PlainBase#ping()V") => link} = intercepts(c, n, "aspect spring async")
+    refute is_map_key(link, "scope")
+  end
+
+  defp heir(%Element{type: "unit", key: @a <> "MailService"} = e),
+    do: put_in(e.attributes["super"], @a <> "PlainBase")
+
+  defp heir(e), do: e
+
   # A class with a method, without annotations.
   defp plain_base do
     like = &Enum.find(aspects_app_elements(), fn e -> e.type == &1 and e.key == @a <> &2 end)

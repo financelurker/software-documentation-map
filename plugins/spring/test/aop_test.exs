@@ -196,6 +196,22 @@ defmodule SdmapSpring.AopTest do
       assert inherited("target(io.sdmap.aop.service.OrderService)") == only
     end
 
+    test "is linked in a class of another source" do
+      core = Element.new("artifact", "core", "core", name: "core")
+      id = &SdmapSpec.Id.element_id(&1, "core", &2)
+      [base, close] = for e <- base(), do: %{e | source: "core", id: id.(e.type, e.key)}
+      pointcut = "within(io.sdmap.aop.service..*)"
+      app = Enum.map(aop_app_elements(), &heir(&1, pointcut))
+      elements = [core, %{base | parent: core.id}, %{close | parent: base.id} | app]
+
+      input = aop_app(elements)
+      sources = input.sources ++ [%{hd(input.sources) | id: "core"}]
+      read = fn _source, "artifact" -> input.read.(hd(sources).id, "artifact") end
+      {c, n} = analyze(%{input | sources: sources, read: read}, elements)
+
+      assert (@a <> "service.Base#close()V") in advice(c, n, @logging <> "#time")
+    end
+
     test "is not linked where the pointcut names a class that only inherits it" do
       assert inherited("within(io.sdmap.aop.service.OrderService)") == []
       assert inherited("execution(* io.sdmap.aop.service.OrderService.*(..))") == []
