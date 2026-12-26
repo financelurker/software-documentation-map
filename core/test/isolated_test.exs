@@ -12,7 +12,15 @@ defmodule SdmapCore.IsolatedTest do
   def fail("raise"), do: raise("boom")
   def fail("throw"), do: throw({:boom, self()})
   def fail("exit"), do: exit({:boom, self()})
-  def fail("task"), do: [1] |> Task.async_stream(fn _ -> raise "boom" end) |> Enum.to_list()
+
+  def fail("task"),
+    do: [1] |> Task.async_stream(fn _ -> raise "boom" end) |> Enum.map(fn {:ok, r} -> r end)
+
+  def fail("link") do
+    spawn_link(fn -> raise "boom" end)
+    receive do: ({:EXIT, _, reason} -> exit(reason))
+  end
+
   def fail("await"), do: Task.await(Task.async(fn -> throw(self()) end))
 
   for {kind, function, extra} <- [
@@ -63,7 +71,8 @@ defmodule SdmapCore.IsolatedTest do
     "raise" => "boom",
     "throw" => "it threw a value",
     "exit" => "it exited",
-    "task" => "boom",
+    "task" => "no function clause matching in anonymous fn/1 in SdmapCore.IsolatedTest.fail/1",
+    "link" => "boom",
     "await" => "it threw a value"
   }
 
@@ -114,7 +123,7 @@ defmodule SdmapCore.IsolatedTest do
     end
   end
 
-  for how <- ~w(raise throw exit task await) do
+  for how <- ~w(raise throw exit task link await) do
     @tag :tmp_dir
     test "an analyzer whose applies? fails with #{how} does not apply", %{tmp_dir: dir} do
       source = %{
@@ -149,9 +158,32 @@ defmodule SdmapCore.IsolatedTest do
     assert Isolated.map([], & &1) == []
   end
 
-  test "a killed plugin is reported" do
-    assert Isolated.run(nil, fn _ -> Process.exit(self(), :kill) end) ==
-             {:crashed, "it exited with :killed"}
+  test "a crash of a linked process counts even if the plugin goes on" do
+    crash = fn _ ->
+      pid = spawn_link(fn -> exit({:boom, self()}) end)
+      ref = Process.monitor(pid)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :done)
+    end
+
+    assert Isolated.run(nil, crash) == {:crashed, "it exited"}
+  end
+
+  test "the caller is as before: no trap, no messages, and its own links end it" do
+    assert Isolated.run(nil, fn _ -> fail("await") end) == {:crashed, "it threw a value"}
+    assert Process.info(self(), [:trap_exit, :messages]) == [trap_exit: false, messages: []]
+
+    {pid, ref} =
+      spawn_monitor(fn ->
+        linked = spawn_link(fn -> receive do: (:go -> exit(:linked)) end)
+
+        Isolated.run(nil, fn _ ->
+          ref = Process.monitor(linked)
+          send(linked, :go)
+          receive do: ({:DOWN, ^ref, _, _, _} -> :done)
+        end)
+      end)
+
+    assert_receive {:DOWN, ^ref, :process, ^pid, :linked}
   end
 
   test "processes linked to the plugin end with it" do

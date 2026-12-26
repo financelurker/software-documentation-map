@@ -12,11 +12,14 @@ a plugin has to provide so that other parts of SDMap can use its facts.
 ## When a plugin fails
 
 Return `{:error, diagnostic}` for a problem you expect, such as a damaged
-artifact. SDMap runs each connector, analyzer, inferencer and output in a
-process of its own. If the plugin raises, throws, exits or a process
-linked to it crashes, SDMap reports the plugin as crashed, leaves out its
-result and goes on. When the plugin ends, SDMap also ends the processes
-that are still linked to it.
+artifact. If a connector, analyzer, inferencer or output raises, throws or
+exits, or a process linked to it crashes, SDMap reports the plugin as
+crashed, leaves out its result and goes on. When the plugin ends, SDMap
+also ends the processes that are still linked to it.
+
+The process a plugin runs in traps exits, so the crash of a process that
+the plugin started does not end it. A plugin that waits for such a process
+has to notice its end, as `Task` does; otherwise it waits forever.
 
 ## Control flow and activities
 
