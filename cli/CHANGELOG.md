@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `sdmap query chain` says `while audit runs` where a method has started
+  `audit` in parallel and not waited for it (`while` in JSON), instead of
+  `then, after audit`.
+
 ### Changed
 
 - `sdmap query aspects` names the classes for whose objects an aspect on an

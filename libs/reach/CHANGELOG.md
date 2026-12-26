@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmapReach.Concurrent` tells which code of a method runs beside the rest and
+  until when.
+
 ### Fixed
 
 - A call on what a container holds that the code makes in sight reaches

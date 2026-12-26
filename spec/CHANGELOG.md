@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The nodes of `control_flow` say what runs in parallel (`parallel`) and
+  where the code waits for it (`waits_for`), see "Code that runs in
+  parallel". Both are optional.
+
 ### Changed
 - "Lambdas" says which code the `jar` analyzer shows as possible or not at
   all where an object of the JDK runs it only later, such as a `Thread`.

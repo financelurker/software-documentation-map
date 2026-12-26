@@ -113,7 +113,7 @@ defmodule SdmapJar.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas}
-  alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings}
+  alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Creation, Descriptor, Endings}
   alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Parallel}
   alias SdmapSpec.Contract
@@ -889,6 +889,7 @@ defmodule SdmapJar.Analyzer do
   defp own_methods(source, classes, code, class_elements, chains) do
     {resolved, method_calls, hierarchy, lambdas} = code
     kept = Kept.read(classes, hierarchy)
+    concurrent = Concurrent.read(classes, hierarchy)
 
     for class <- classes, method <- class.methods, reduce: {%{}, %{}, %{}, %{}} do
       {elements, gained, only_kept, never} ->
@@ -905,7 +906,7 @@ defmodule SdmapJar.Analyzer do
           |> without_helpers()
           |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
-        method = %{method | control_flow: flow}
+        method = %{method | control_flow: Concurrent.mark(flow, concurrent)}
         element = method_element(source, class, method, class_elements, chains)
         new = Enum.reject(new, &(elem(&1, 0) in calls))
 

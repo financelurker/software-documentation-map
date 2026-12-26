@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmapJavaArchive.Concurrent` finds what a method starts in parallel and
+  where it waits for it.
+
 ### Removed
 
 - `SdmapJavaArchive.Addresses.trace/4` and `default_trace_depth/0`:

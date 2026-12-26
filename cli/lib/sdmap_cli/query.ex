@@ -813,6 +813,7 @@ defmodule SdmapCli.Query do
       "condition" => condition_json(step.condition),
       "after" => step.after,
       "then" => step.then && step.then.id,
+      "while" => Enum.map(step.while, &if(is_binary(&1), do: &1, else: &1.id)),
       "end" => step.end,
       "calls" => step.calls
     }
@@ -991,9 +992,17 @@ defmodule SdmapCli.Query do
       condition_text(step.condition),
       if(step.after != [], do: "after " <> Enum.map_join(step.after, ", ", &text/1)),
       if(step.then, do: "then, after " <> text(step.then.name)),
+      while_text(step.while),
       end_text(step)
     ]
     |> Enum.reject(&is_nil/1)
+  end
+
+  defp while_text([]), do: nil
+
+  defp while_text(uses) do
+    names = Enum.map_join(uses, ", ", &if(is_binary(&1), do: &1, else: text(&1.name)))
+    "while #{names} #{if match?([_], uses), do: "runs", else: "run"}"
   end
 
   defp end_text(%{seen: true}), do: "(shown above)"

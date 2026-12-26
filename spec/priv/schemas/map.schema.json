@@ -586,6 +586,8 @@
         "runs": {"type": "integer", "minimum": 0},
         "kept": {"const": true},
         "handed": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+        "parallel": {"const": true},
+        "waits_for": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 0}},
         "this": {"const": true},
         "on": {"$ref": "#/$defs/flow_value"},
         "from": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_value"}},

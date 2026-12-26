@@ -88,7 +88,7 @@ defmodule SdmapJar.Handed do
       calls: MapSet.new(calls),
       hierarchy: hierarchy,
       kept: kept,
-      started: started(nodes)
+      starts: starts(nodes)
     }
 
     {nodes, {gained, _seen}} =
@@ -96,7 +96,7 @@ defmodule SdmapJar.Handed do
       |> Enum.with_index()
       |> Enum.map_reduce({[], MapSet.new()}, fn {node, at}, {gained, seen} ->
         {node, new} =
-          with {node, []} <- step(node, at, ctx),
+          with {node, []} <- started(node, at, ctx),
                {node, []} <- kept(node, ctx),
                do: stored(node, ctx)
 
@@ -113,19 +113,38 @@ defmodule SdmapJar.Handed do
 
   def flow(flow, _self, _calls, _hierarchy, _kept), do: {flow, []}
 
-  # The nodes whose object the method starts: `new Thread(new Job()).start()`.
-  defp started(nodes) do
-    for %{"on" => %{"node" => i}, "method" => key} when is_binary(key) <- nodes,
+  # The nodes whose object the method starts, each with the first node that
+  # does: `new Thread(new Job()).start()`.
+  defp starts(nodes) do
+    for {%{"on" => %{"node" => i}, "method" => key}, at} when is_binary(key) <-
+          Enum.with_index(nodes),
         {class, name, _descriptor} <- [ref(key)],
         Hooks.starts?(class, name),
-        into: MapSet.new(),
-        do: i
+        reduce: %{},
+        do: (starts -> Map.put_new(starts, i, at))
   end
 
   defp seen(seen, %{"method" => key}, calls) when is_binary(key),
     do: if(MapSet.member?(calls, key), do: MapSet.put(seen, key), else: seen)
 
   defp seen(seen, _node, _calls), do: seen
+
+  # What a thread gets runs where the method starts it.
+  defp started(%{"on" => %{"node" => i}} = node, at, ctx) when is_map_key(ctx.starts, i) do
+    with ^at <- ctx.starts[i],
+         {%{"handed" => handed}, new} <- step(elem(ctx.nodes, i), i, ctx) do
+      {Map.put(node, "handed", handed), new}
+    else
+      _ -> step(node, at, ctx)
+    end
+  end
+
+  defp started(node, at, ctx) do
+    case step(node, at, ctx) do
+      {%{"handed" => _}, _new} when is_map_key(ctx.starts, at) -> {node, []}
+      step -> step
+    end
+  end
 
   # What a call by reflection runs (see `SdmapJavaArchive.Reflection`).
   defp step(%{"reached" => keys} = node, _at, _ctx) do
@@ -142,7 +161,7 @@ defmodule SdmapJar.Handed do
       on = for {:on, class, :created} <- objects, do: class
 
       if Kept.outside?(ctx.hierarchy, ref),
-        do: called(node, ref, on, objects, {ctx.hierarchy, at in ctx.started}),
+        do: called(node, ref, on, objects, {ctx.hierarchy, is_map_key(ctx.starts, at)}),
         else: passed(node, objects, ctx)
     else
       _ -> {node, []}

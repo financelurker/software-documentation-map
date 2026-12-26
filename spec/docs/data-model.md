@@ -270,8 +270,8 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
-  | `create` | create object action | `class`; `method`: the constructor, if known; `from` and `objects` (see [Data flow](#data-flow-of-calls)) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
+  | `create` | create object action | `class`; `method`: the constructor, if known; `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `from` and `objects` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
@@ -1526,6 +1526,39 @@ Some code runs a lambda later than the call that gets it: `map` of a
 stream runs nothing before a call such as `toList` reads the stream. If the
 method makes other calls in between, the lambda's node names the node that
 runs it as `runs`. The `jar` analyzer sets both.
+
+#### Code that runs in parallel
+
+A method can start code that runs beside it and go on at once
+(`pool.execute(() -> audit(id)); save(id);`). Two attributes of a `call`
+or `create` node say so:
+
+- `parallel: true`: the code that runs at this node, that is a lambda placed
+  there (see [The order within a method](#the-order-within-a-method)) or a
+  method it lists as `handed`, runs in parallel to the steps behind the
+  node.
+- `waits_for`: the numbers of the nodes whose code is done before the flow
+  goes on behind this node, sorted (`f.get()` on what `pool.submit(…)` at
+  one of them gave). A node that starts several tasks and waits for them
+  itself (`pool.invokeAll(tasks)`, `names.parallelStream().forEach(…)`)
+  names itself. On a node with `parallel: true` that does not name itself,
+  the method goes on at once, and only the code of the node waits
+  (`f.thenAccept(…)`). It may also name a call whose method starts code
+  and leaves the waiting to its caller, or a call that a framework runs
+  asynchronously.
+
+`waits_for` names only what the node itself waits for, not what that waited
+for before. A node that waits again for several that an earlier node has
+already waited for need not name them again. What no node waits for may run
+until after the method has ended. A reader must not say that a step comes
+after code in parallel before the flow has passed a node that waits for it.
+
+The `jar` analyzer sets both for the JDK: executors, `Thread`, `Timer`,
+`CompletableFuture`, fork/join tasks, parallel streams and `CountDownLatch`.
+It follows futures through variables, collections and streams of one method.
+An executor counts as one that uses other threads unless the code shows that
+it runs its tasks in the calling thread (`Runnable::run`) or its class
+is named so (`SyncTaskExecutor`).
 
 #### Calls by reflection
 

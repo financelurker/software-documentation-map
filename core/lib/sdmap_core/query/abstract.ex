@@ -22,7 +22,10 @@ defmodule SdmapCore.Query.Abstract do
     * `after`: the calls of the method that come before it in the code and
       reach no contract themselves (at most five, then `"…"`);
     * `then`: the contract of an earlier use of the same method that runs
-      before it on every path, if there is one.
+      before it on every path and is done by then, if there is one;
+    * `while`: the contracts of earlier uses that may still run when it
+      does, since the method starts them in parallel and has not waited for
+      them yet (`SdmapReach.Concurrent`; at most five, then `"…"`).
 
   Reading a stored contract is a use too, though the plain chain does not
   follow `reads` (its role is `in`), so that a reader sees what a method
@@ -45,6 +48,7 @@ defmodule SdmapCore.Query.Abstract do
   """
 
   alias SdmapCore.Query.{Aspects, Flow}
+  alias SdmapReach.Concurrent
   alias SdmapSdk.{Element, Link}
 
   @max_after 5
@@ -71,7 +75,7 @@ defmodule SdmapCore.Query.Abstract do
   The steps of the chain from `start`, depth first, at most `max` deep.
   Each step is a `t:SdmapCore.Query.step/0` with the fields `shown` (the
   element that shows the step's element in the view), `condition`,
-  `after`, `then`, `end` and `calls` in addition.
+  `after`, `then`, `while`, `end` and `calls` in addition.
   """
   @spec chain(Element.t(), map_access(), pos_integer()) :: [map()]
   def chain(start, access, max) do
@@ -132,7 +136,8 @@ defmodule SdmapCore.Query.Abstract do
           end: ends,
           condition: use.condition,
           after: use.after,
-          then: use.then
+          then: use.then,
+          while: use.while
         })
 
       if seen or ends != nil do
@@ -181,6 +186,7 @@ defmodule SdmapCore.Query.Abstract do
         condition: nil,
         after: [],
         then: nil,
+        while: [],
         end: nil,
         calls: []
       },
@@ -195,22 +201,31 @@ defmodule SdmapCore.Query.Abstract do
   # follow.
   defp collect(method, access) do
     flow = method.attributes["control_flow"]
-    {items, internal} = top(method, access)
+    parallel = Concurrent.read(flow)
+    {items, internal} = top(method, parallel, access)
 
     uses =
       items
-      |> Enum.reduce({[], []}, fn item, {done, prior} ->
-        {[use_of(item, internal, prior, flow) | done], [item | prior]}
+      |> Enum.reduce({[], [], []}, fn item, {done, prior, open} ->
+        open = Enum.reject(open, &ended?(parallel, &1, item))
+        use = use_of(item, internal, prior, beside(open, parallel, item), {flow, parallel})
+        {[use | done], [item | prior], if(item.open, do: [item | open], else: open)}
       end)
       |> elem(0)
       |> Enum.reverse()
 
-    calls = internal |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) |> cut()
+    calls = internal |> Enum.sort_by(& &1.pos) |> Enum.map(& &1.name) |> cut()
     {uses, calls}
   end
 
-  defp use_of(item, internal, prior, flow) do
-    after_names = for {pos, name} <- internal, before?(pos, item.pos), do: name
+  defp use_of(item, internal, prior, beside, {flow, parallel}) do
+    after_names =
+      for call <- internal,
+          before?(call.pos, item.pos),
+          not call.open or ended?(parallel, call, item),
+          do: call.name
+
+    follows = follows(parallel, item)
 
     %{
       link: item.link,
@@ -218,21 +233,66 @@ defmodule SdmapCore.Query.Abstract do
       contract: item.contract,
       condition: item.condition,
       after: cut(after_names),
-      then: Enum.find_value(prior, &if(follows?(flow, &1.pos, item.pos), do: &1.contract))
+      then:
+        Enum.find_value(
+          prior,
+          &if(follows?({flow, parallel, follows}, &1, item), do: &1.contract)
+        ),
+      while: beside |> Enum.map(& &1.contract) |> cut()
     }
   end
 
-  defp follows?(flow, a, b) when is_integer(a) and is_integer(b), do: Flow.before?(flow, a, b)
+  # Of the uses that the method has not waited for yet, those that may run
+  # when `item` does, in the order of the code.
+  defp beside([], _parallel, _item), do: []
+
+  defp beside(open, parallel, item) do
+    follows = follows(parallel, item)
+
+    open
+    |> Enum.filter(&(beside?(&1, item, parallel) and &1.pos not in follows))
+    |> Enum.reject(&(&1.contract == item.contract))
+    |> Enum.reverse()
+  end
+
+  # Tasks that one node starts and waits for (`invokeAll`) run beside each
+  # other.
+  defp beside?(%{pos: pos} = a, %{pos: pos} = b, parallel),
+    do: a.code != b.code and Concurrent.ends(parallel, pos) == pos
+
+  defp beside?(a, b, _parallel), do: before?(a.pos, b.pos)
+
+  # Whether the method has waited for what `call` started when `item` runs.
+  defp ended?(parallel, call, item) do
+    case Concurrent.ends(parallel, call.pos) do
+      nil -> false
+      at -> call.pos != item.pos and is_integer(item.pos) and item.pos >= at
+    end
+  end
+
+  defp follows(parallel, %{pos: pos}) when is_integer(pos), do: Concurrent.follows(parallel, pos)
+  defp follows(_parallel, _item), do: MapSet.new()
+
+  # Whether `b` runs only after `a` is done.
+  defp follows?({flow, parallel, follows}, %{pos: a} = first, %{pos: b})
+       when is_integer(a) and is_integer(b) do
+    (not first.open or a in follows or waited?(flow, Concurrent.ends(parallel, a), b)) and
+      Flow.before?(flow, a, b)
+  end
+
   defp follows?(_flow, _a, _b), do: false
 
+  defp waited?(_flow, nil, _b), do: false
+  defp waited?(flow, at, b), do: at == b or (at < b and Flow.before?(flow, at, b))
+
   # The uses reached from the top method, and its calls that reach none
-  # (position and name), the internal steps.
-  defp top(method, access) do
+  # (position, name and whether it may still run later), the internal steps.
+  defp top(method, parallel, access) do
     {uses, internal, _visited} =
       method
       |> steps(access)
       |> Enum.reduce({[], [], MapSet.new([method.id])}, fn step, acc ->
-        in_place(step, acc, &top_step(&1, &2, method, access))
+        in_place(step, acc, &top_step(&1, &2, {method, parallel}, access))
       end)
 
     {Enum.reverse(uses), internal |> Enum.reverse() |> Enum.uniq()}
@@ -242,22 +302,27 @@ defmodule SdmapCore.Query.Abstract do
   # before or round it, and after it.
   defp steps(method, access), do: method |> access.next.(access.home) |> Aspects.by_place()
 
-  # Runs `walk` for a step (its link, target and the id of the place it
-  # stands at) and the code that intercepts it. What code round the step
+  # Runs `walk` for a step (its link, target, and the id of the place it
+  # stands at with whether that runs beside its caller) and the code that intercepts it. What code round the step
   # does where it has gone on to it (`behind`) comes after the step.
   # `state` is a tuple with the uses so far first, the last one first.
   defp in_place({before, {place, target, _}, later}, state, walk) do
     {state, tails} =
       Enum.reduce(before, {state, []}, fn {link, code, _}, {state, tails} ->
         done = elem(state, 0)
-        state = running(link, code, place.to, put_elem(state, 0, []), walk)
+        state = running(link, code, {place.to, false}, put_elem(state, 0, []), walk)
         {tail, first} = Enum.split_with(elem(state, 0), & &1.behind)
         tail = Enum.map(tail, &%{&1 | behind: false})
         {put_elem(state, 0, first ++ done), [tail | tails]}
       end)
 
-    walk_running = fn {link, code, _}, state -> running(link, code, place.to, state, walk) end
-    state = Enum.reduce([{place, target, false} | later], state, walk_running)
+    walk_running = fn {link, code, _}, state ->
+      running(link, code, {place.to, false}, state, walk)
+    end
+
+    async? = Enum.any?(before, &Concurrent.async?(elem(&1, 1)))
+    state = running(place, target, {place.to, async?}, state, walk)
+    state = Enum.reduce(later, state, walk_running)
     Enum.reduce(tails, state, &put_elem(&2, 0, &1 ++ elem(&2, 0)))
   end
 
@@ -287,7 +352,8 @@ defmodule SdmapCore.Query.Abstract do
   defp may(%Link{type: "intercepts"}), do: nil
   defp may(%Link{}), do: ["if the code round it goes on"]
 
-  defp top_step({link, target, place}, {uses, internal, visited}, method, access) do
+  defp top_step({link, target, {place, async?}}, state, {method, parallel}, access) do
+    {uses, internal, visited} = state
     flow = method.attributes["control_flow"]
 
     if contract?(target) do
@@ -297,11 +363,12 @@ defmodule SdmapCore.Query.Abstract do
       pos = first(nodes)
       visited = MapSet.put(visited, target.id)
       {below, visited} = walk(target, Flow.condition(flow, nodes), access, visited)
-      below = Enum.map(below, &%{&1 | pos: pos})
+      open = async? or Concurrent.parallel?(parallel, pos)
+      below = Enum.map(below, &%{&1 | pos: pos, open: &1.open or open, code: target.id})
       # A call of a gRPC stub makes the request it stands for.
       internal =
         if below == [] and SdmapReach.stub_address(method, target.key, target) == nil,
-          do: [{pos, name(target, access)} | internal],
+          do: [%{pos: pos, name: name(target, access), open: open} | internal],
           else: internal
 
       {Enum.reverse(below, uses), internal, visited}
@@ -324,7 +391,9 @@ defmodule SdmapCore.Query.Abstract do
       contract: contract,
       condition: combine(prefix, use_condition(link, method, flow, nodes)),
       pos: first(nodes),
-      behind: false
+      behind: false,
+      open: false,
+      code: contract.id
     }
   end
 
@@ -353,7 +422,8 @@ defmodule SdmapCore.Query.Abstract do
   # The uses reached from `method` under `prefix`, in the order of the
   # code, each with the position of the call in the top method that leads
   # to it (`pos`), and whether that is behind the place where the code
-  # goes on to what it intercepts (`behind`).
+  # goes on to what it intercepts (`behind`), and whether the method may
+  # end before it does (`open`).
   defp walk(method, prefix, access, visited) do
     {uses, visited} =
       method
@@ -372,8 +442,9 @@ defmodule SdmapCore.Query.Abstract do
 
   defp walk_step(method, prefix, access) do
     flow = method.attributes["control_flow"]
+    parallel = Concurrent.read(flow)
 
-    fn {link, target, place}, {acc, visited} ->
+    fn {link, target, {place, async?}}, {acc, visited} ->
       cond do
         contract?(target) ->
           {[direct_use(method, flow, link, target, prefix) | acc], visited}
@@ -386,7 +457,10 @@ defmodule SdmapCore.Query.Abstract do
           inner = combine(prefix, Flow.condition(flow, nodes))
           {below, visited} = walk(target, inner, access, MapSet.put(visited, target.id))
           pos = first(nodes)
-          {below |> Enum.map(&%{&1 | pos: pos}) |> Enum.reverse(acc), visited}
+          open = async? or Concurrent.parallel?(parallel, pos)
+          waited = Concurrent.ends(parallel, pos) != nil
+          below = Enum.map(below, &%{&1 | pos: pos, open: (&1.open or open) and not waited})
+          {Enum.reverse(below, acc), visited}
       end
     end
   end

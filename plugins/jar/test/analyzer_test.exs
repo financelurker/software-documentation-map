@@ -1181,6 +1181,63 @@ defmodule SdmapJar.AnalyzerTest do
     end
   end
 
+  describe "code that runs in parallel" do
+    # The nodes of a method of Beside that start code beside it or wait for
+    # it, by the names of the methods they call, with what they wait for.
+    defp beside(name) do
+      {:ok, c} = Analyzer.analyze(input(File.read!(@handed)))
+
+      from =
+        Enum.find(c.elements, &String.starts_with?(&1.key, "io.sdmap.handed.Beside##{name}("))
+
+      nodes = from.attributes["control_flow"]["nodes"]
+
+      called = fn i ->
+        nodes |> Enum.at(i) |> Map.get("method") |> then(&hd(Regex.run(~r/[^#.$]+(?=[(])/, &1)))
+      end
+
+      for {node, i} <- Enum.with_index(nodes), node["parallel"] || node["waits_for"] do
+        starts = if node["parallel"], do: [:starts], else: []
+        {called.(i), starts ++ Enum.map(node["waits_for"] || [], called)}
+      end
+    end
+
+    test "names what a method starts beside itself and where it waits" do
+      assert beside("forgets") == [{"execute", [:starts]}]
+      assert beside("waits") == [{"submit", [:starts]}, {"get", ["submit"]}]
+      assert beside("thread") == [{"start", [:starts]}, {"join", ["start"]}]
+      assert beside("own") == [{"start", [:starts]}, {"join", ["start"]}]
+      assert beside("task") == [{"start", [:starts]}, {"get", ["start"]}]
+      assert beside("tasks") == [{"invokeAll", [:starts, "invokeAll"]}]
+      assert beside("loop") == [{"submit", [:starts]}, {"get", ["submit"]}]
+      assert beside("several") == [{"forEach", [:starts, "forEach"]}]
+      assert beside("latch") == [{"execute", [:starts]}, {"await", ["execute"]}]
+      assert beside("closes") == [{"submit", [:starts]}, {"awaitTermination", ["submit"]}]
+    end
+
+    test "follows futures through callbacks, streams and other methods" do
+      assert beside("chain") == [
+               {"supplyAsync", [:starts]},
+               {"thenAccept", [:starts, "supplyAsync"]},
+               {"join", ["thenAccept"]}
+             ]
+
+      assert beside("both") == [
+               {"runAsync", [:starts]},
+               {"supplyAsync", [:starts]},
+               {"join", ["runAsync", "supplyAsync"]}
+             ]
+
+      # The function that `map` runs starts them.
+      assert beside("streams") == [{"map", ["map"]}]
+      assert beside("helper") == [{"join", ["load"]}]
+    end
+
+    test "an executor that runs its tasks in the calling thread starts nothing" do
+      assert beside("inPlace") == []
+    end
+  end
+
   describe "lambdas that an object of the JDK runs later" do
     @later "io.sdmap.handed.Later#"
 

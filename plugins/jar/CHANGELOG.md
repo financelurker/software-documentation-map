@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The control flow of a method says what it starts in parallel
+  (`pool.submit(…)`, `CompletableFuture.supplyAsync(…)`, `thread.start()`,
+  parallel streams) and where it waits for it (`f.get()`, `join()`). The
+  code of a thread stands where the thread starts, not where it is made.
 - Code that never runs no longer shows as certain: of a thread that is not
   started, a `FutureTask` that is not run, a queue that nothing reads, a
   `CompletableFuture` that nothing completes, or an own `Executor` that
