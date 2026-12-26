@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Hooks`: which methods a call of the JDK runs on an
+  object of a class that extends or implements one of its types, and
+  `Hierarchy.base/2`, the library class that a class extends.
 - `SdmapJavaArchive.Later`: which objects of the JDK only keep the
   functions that they get, and what runs these.
 - `SdmapJavaArchive.Holders`: what the collections, maps, futures, queues

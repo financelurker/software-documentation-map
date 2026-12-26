@@ -353,6 +353,13 @@ defmodule SdmapJavaArchive.Hierarchy do
     end
   end
 
+  @doc "The library class that a class extends, directly or through others, if any."
+  @spec base(t(), String.t()) :: String.t() | nil
+  def base(hierarchy, class) do
+    last = List.last([class | super_classes(hierarchy, class)])
+    with %{} = known <- hierarchy.classes[last], do: library_super(hierarchy, known)
+  end
+
   # The methods that a common type of the platform declares. If the class
   # has none, it inherits them from a library, which may call the others.
   defp known_of(methods, as) do

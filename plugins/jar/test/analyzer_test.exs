@@ -1255,20 +1255,20 @@ defmodule SdmapJar.AnalyzerTest do
       assert calls_of(c, @jobs <> "named()V") == [
                {"io.sdmap.handed.Store#open()V", %{"order" => 0}},
                {"io.sdmap.handed.Task#<init>(Lio/sdmap/handed/Store;)V", %{"order" => 1}},
-               {@task_run, %{"order" => 2, "handed" => true}},
+               {@task_run, %{"order" => 2}},
                # Not Task.submit, which Runnable does not declare.
                {"io.sdmap.handed.Store#close()V", %{"order" => 3}}
              ]
 
       assert node_of(c, @jobs <> "named()V", @execute)["handed"] == [@task_run]
 
-      assert {"io.sdmap.handed.Jobs$1#run()V", %{"order" => 1, "handed" => true}} in calls_of(
+      assert {"io.sdmap.handed.Jobs$1#run()V", %{"order" => 1}} in calls_of(
                c,
                @jobs <> "anonymous()V"
              )
 
-      # Thread.start() runs on the object: it may call what Worker overrides.
-      assert {"io.sdmap.handed.Worker#run()V", %{"order" => 1, "handed" => true}} in calls_of(
+      # Thread.start() runs on the object: it calls the run() of Worker.
+      assert {"io.sdmap.handed.Worker#run()V", %{"order" => 1}} in calls_of(
                c,
                @jobs <> "started()V"
              )
@@ -1412,12 +1412,43 @@ defmodule SdmapJar.AnalyzerTest do
       # A call that gets what a field or a collection keeps.
       assert reached.("sort(Ljava/util/List;)V") == ["#lambda$static$1"]
       pool = "(Ljava/util/concurrent/ExecutorService;)V"
-      for m <- ~w(listed added mapped), do: assert(reached.(m <> pool) == ["$Job#call"])
+      for m <- ~w(added mapped), do: assert(reached.(m <> pool) == ["$Job#call"])
 
       # Through a list in a map, and an array: one that is surely called.
       for m <- ~w(nested indexed), do: assert(work?(c, holders, m))
 
       assert reached.("idle()Z") == []
+    end
+
+    test "a method of the JDK runs what a class overrides for it" do
+      c = handed_app()
+      hooks = "io.sdmap.handed.Hooks"
+
+      reached = fn method ->
+        for {to, a} <- calls_of(c, hooks <> "#" <> method),
+            to = to |> String.replace_prefix(hooks, "") |> String.replace(~r/\(.*/, ""),
+            to =~ ~r/#(run|call|done|setException|beforeExecute|terminated|try\w+)$/,
+            do: {to, a["handed"] == true}
+      end
+
+      assert reached.("execute()V") == [{"$Pool#beforeExecute", false}]
+      assert reached.("shutdown()V") == [{"$Pool#terminated", true}]
+      assert reached.("acquire()V") == [{"$Latch#tryAcquire", false}]
+
+      assert reached.("result()V") == [
+               {"$Result#done", false},
+               {"$Result#setException", true},
+               {"$Result#run", false}
+             ]
+
+      assert reached.("cancel()V") == []
+
+      # Surely run where the one object is known and the call runs it.
+      pool = "Ljava/util/concurrent/ExecutorService;"
+      assert reached.("started()V") == [{"$Tick#run", false}]
+      assert reached.("idle()V") == [{"$Tick#run", true}]
+      assert reached.("one(#{pool}ZLjava/lang/Runnable;)V") == [{"$Tick#run", true}]
+      assert reached.("all(#{pool})V") == [{"$Job#call", false}]
     end
 
     test "a call by reflection runs what the code names" do
