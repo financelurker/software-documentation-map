@@ -8,7 +8,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 Connectors, analyzers, inferencers and outputs are plugins behind the
 behaviours of the plugin SDK ([`sdk/`](../sdk/)). This page explains what
 a plugin has to provide so that other parts of SDMap can use its facts.
-It covers one topic so far.
+
+## When a plugin fails
+
+Return `{:error, diagnostic}` for a problem you expect, such as a damaged
+artifact. SDMap runs each connector, analyzer, inferencer and output in a
+process of its own. If the plugin raises, throws, exits or a process
+linked to it crashes, SDMap reports the plugin as crashed, leaves out its
+result and goes on. When the plugin ends, SDMap also ends the processes
+that are still linked to it.
 
 ## Control flow and activities
 

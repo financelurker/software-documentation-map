@@ -88,7 +88,7 @@ defmodule SdmapCore.PartsTest do
     assert shared.() == nil
 
     abort = fn
-      {:analyzer, "fake", :started} -> throw(:abort)
+      {:analyzer, "fake", {:done, _}} -> throw(:abort)
       _ -> :ok
     end
 

@@ -144,6 +144,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A connector, analyzer, inferencer or output that throws or exits, or
+  whose own process crashes, such as one that reads classes in parallel,
+  is reported as crashed and left out, as one that raises was before. It
+  ended the whole run.
 - `query chain` and `query impact` put the code of an advice that runs
   after the place it intercepts (`phase` `after`, `after_returning` or
   `after_throwing`) behind that place and what it does, as rule 7 of the
