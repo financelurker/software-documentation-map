@@ -3,77 +3,24 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Software Documentation Map
+# SDMap
 
-Software Documentation Map (SDMap) is meant to generate documentation of a
-software system from many sources: code and Git history, issues and pull
-requests, existing docs, tests and CI, and shippable artifacts. The result is
-a **map**: a graph of a release's elements and their links (requirement to
-code, code to test, ticket to release, source to artifact, dependencies, CVE
-findings, docs, and links to other maps), rendered into the outputs each
-project chooses.
+**See what every endpoint of your application sets off: the tables, messages
+and services behind it.** SDMap reads the application you built, without
+running it, and draws a map you can zoom into and query. It works offline, and
+the same input always gives the same answer.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sdmap-overview-dark.dc8e1d55.png">
-  <img src="docs/images/sdmap-overview-light.f2e2fc65.png" alt="Overview: SDMap builds a map of a release from code, artifacts, requirements, tickets and runtime data. Agents use it to understand impact before they change code, people use it to see what agents build, and pipelines use it to check releases.">
-</picture>
+[Quick start](#quick-start) · [What you can ask](#what-you-can-ask-today) ·
+[For coding agents](agents/) · [Documentation](#documentation) · Live map
+(coming with the first release)
 
-> **Early development.** Most of the above is the goal, not the current
-> state. SDMap has no release yet, and the configuration format, the map
-> schema and the CLI still change without notice. Try it, but do not build
-> on it yet.
+![Zooming into the web map of an order service: from the service to OrderController, to its method place, to the steps of that method, and into one of those steps](docs/images/web-map-zoom.f84fda4c.gif)
 
-## What works today
+<sub>The web map of a small order service, zoomed from the whole service into one step of one method. Every call opens the same way, as deep as the code goes. Real SDMap output.</sub>
 
-The first slice works end to end, for one kind of artifact:
+## One question, one answer
 
-- **Sources:** built Java archives (JAR, WAR, EAR), analyzed statically
-  from their bytecode, and the maps of bundled modules that are SDMap projects
-  of their own. Nothing else is read yet: no source code, Git history,
-  tickets, tests or existing docs.
-- **Analysis:** packages, classes, members and their dependencies; for
-  Spring (Boot) applications also beans, HTTP endpoints, configuration keys
-  and database tables.
-- **Outputs:** an offline web map of nested UML diagrams that you zoom from
-  the artifact down to class members; the same diagrams as Mermaid text; the
-  map as one JSON document.
-- **Queries:** `sdmap query` answers questions about the built map, for
-  example for coding agents ([`agents/`](agents/) has an Agent Skill).
-- **Principles in place:** the build is offline and deterministic (same
-  inputs, byte-identical output).
-- **Delivery:** a CLI, as a container image (Alpine or Debian) or a Mix
-  release that runs without a container.
-
-Not there yet, among others: other languages and artifact types, Git and
-ticket sources, requirements, tests, third-party licenses, CVE findings,
-secret detection, a static website or Markdown documentation output, a CI
-step, and the server with a web app.
-
-## One change, three views
-
-A developer asks a coding agent to let customers cancel orders in a small
-order service. This is how the agent, the reviewer and the CI pipeline see
-that change in the same map. The service is the
-[`order-app`](plugins/jar/test/fixtures/order-app/) test fixture, the change
-is [`order-app-cancel`](plugins/jar/test/fixtures/order-app-cancel/); every
-output below is real SDMap output.
-
-### The agent knows the effects before it writes code
-
-Which endpoints and topics does the service have, including the services
-it calls?
-
-```console
-$ sdmap query entries | cut -f2
-kafka - cart.checked-out
-kafka - orders.placed
-kafka - orders.rejected
-http orders POST /orders
-http payments POST /payments
-```
-
-What does placing an order set off, across tables, topics and other
-services?
+What does placing an order set off?
 
 ```console
 $ sdmap query impact 'POST /orders'
@@ -92,74 +39,42 @@ $ sdmap query impact 'POST /orders'
 - request «http» POST /payments (no provider in the map)
 - write «sql» orders
 - publish «kafka» orders.placed
-  - write «sql» shipments
+  - write «sql» shipments (asynchronous)
 ```
 
-So a cancellation has more to undo than the row in `orders`: the reserved
-`inventory`, the payment and the shipment. The agent reads this from the
-map in a few hundred bytes instead of opening every class on the way.
+The last line is behind a Kafka topic, in another class that nobody calls
+directly. A person sees it in the map, a coding agent gets it in a few hundred
+bytes, and a CI step can check it.
 
-### The reviewer sees what was built
-
-The web map of the change, from the whole service down to the new method.
-The service now has two HTTP entries and three emitted events:
-
-![The order service as a component, with its HTTP API, events, database and configuration](docs/images/example-map-overview.c989537f.png)
-
-Zoomed into `OrderController`: `cancel` writes `audit_log` and `orders` and
-publishes `orders.cancelled`, but touches neither `inventory` nor
-`payments`. The gap is visible without reading the diff.
-
-![OrderController with place and cancel, their triggers and their effects](docs/images/example-map-detail.fb8ec4cf.png)
-
-### The pipeline checks every change
-
-A CI step compares the entry points of the change with an approved list and
-fails on anything new:
-
-```console
-$ sdmap run
-$ sdmap query entries --format json | jq -r '.results[].element.name' > entries.txt
-$ diff approved-entries.txt entries.txt
-1a2
-> orders.cancelled
-4a6
-> POST /orders/{id}/cancel
-$ echo $?
-1
-```
-
-For the details, the same step prints the impact of each new entry point:
-
-```console
-$ sdmap query impact 'POST /orders/{id}/cancel'
-## element
-
-- «http» POST /orders/{id}/cancel
-- source: order
-
-## effects
-
-- write «sql» audit_log
-- write «sql» orders
-- publish «kafka» orders.cancelled (no listener in the map)
-```
-
-Nobody listens to `orders.cancelled` yet: a finding for the review, before
-the change ships.
+> **Early development.** SDMap has no release yet. The configuration, the
+> map schema and the commands still change without notice. Try it, but do
+> not build on it yet.
 
 ## Quick start
 
-Build the container image (needs Docker or Podman):
+You need Docker or Podman. The repository contains the order service from
+above, so you see a map before you set up your own project:
 
 ```sh
 git clone https://github.com/financelurker/sdmap.git
 cd sdmap
 docker build -t sdmap .
+
+cd examples/order-service
+docker run --rm -v "$PWD":/work sdmap run
 ```
 
-In the root folder of the project you want to map, write `sdmap.json`, with
-the path of the JAR your build produced:
+Open `sdmap/map/index.html` in a browser and zoom in. Then ask the map:
+
+```sh
+docker run --rm -v "$PWD":/work sdmap query impact 'POST /orders'
+```
+
+<details>
+<summary><b>Map your own application</b></summary>
+
+Build your project, then write `sdmap.json` in its root folder with the path
+of the JAR:
 
 ```json
 {
@@ -173,137 +88,108 @@ the path of the JAR your build produced:
 }
 ```
 
-Then run SDMap from that folder and open `sdmap/map/index.html` in a browser:
+Run the same `docker run` command there. For SELinux, Maven projects with
+several modules, or SDMap without a container, see
+[Installation](docs/installation.md) and [Usage](docs/usage.md).
 
-```sh
-docker run --rm -v "$PWD":/work sdmap run
-```
+</details>
 
-On Fedora or RHEL, use `-v "$PWD":/work:Z`. To type just `sdmap`, or to use
-the release without a container, see [Installation](docs/installation.md).
+## What you can ask today
+
+| Question | Where you find the answer |
+|---|---|
+| What does this endpoint set off? | `sdmap query impact 'POST /orders'` |
+| Which endpoints and listeners reach this table? | `sdmap query impact inventory` |
+| Which decisions lie on the way there? | `sdmap query path 'POST /orders' shipments` |
+| What does the application offer, and what does it need? | `sdmap query entries`, web map |
+| Which transactions, security rules and filters run around a call? | `sdmap query aspects 'POST /orders'`, web map |
+| In which order does it all happen? | `sdmap diagram sequence 'POST /orders'`, web map |
+| Which modules and libraries are inside, under which licenses? | web map of a Maven project |
+
+**What SDMap reads**
+
+| Area | Supported today |
+|---|---|
+| Applications | Java archives (JAR, WAR, EAR), Maven projects with several modules, Elixir and Erlang releases |
+| Spring | Web, HTTP clients, events, security, AOP, Spring Data |
+| Data | JPA, Hibernate, JDBC, Querydsl, Flyway, Neo4j |
+| Messages and calls | Kafka, RabbitMQ, JMS, gRPC |
+| User interfaces | Server-rendered pages with Thymeleaf and htmx |
+
+Java with Spring is covered best. The map comes out as a web map, Mermaid
+diagrams or JSON.
+
+## When to use SDMap
+
+SDMap does not replace your tools. It answers the question they leave open.
+
+- **grep** finds a name. It does not know that a Kafka topic connects two
+  classes that never mention each other.
+- **Your IDE** shows who calls a method, while you write it. SDMap goes on
+  where the call leaves the code: into a table, a topic or another service.
+- **A coding agent** reads files and draws conclusions, and may draw others
+  next time. SDMap gives it facts to start from, and gives you the same
+  facts to check its work.
+
+SDMap reads what you built. For a change you have not compiled yet, use the
+other three.
+
+## One change, three views
+
+An agent adds `POST /orders/{id}/cancel` to the order service. The same map
+serves everyone involved:
+
+- **The agent asks first.** `impact 'POST /orders'` shows that an order also
+  reserves `inventory`, charges a payment and creates a shipment. A
+  cancellation has to undo more than one row.
+- **The reviewer sees the gap.** In the map, `cancel` writes `orders` and
+  `audit_log`, but touches neither `inventory` nor `payments`.
+- **The pipeline checks it.** A CI step compares the entry points with an
+  approved list and stops at the new endpoint.
+
+![OrderController with the methods place and cancel, their triggers and their effects](docs/images/example-map-detail.e2a4cc4e.png)
+
+[Read the whole example](docs/example-cancel-order.md), with every command and
+its output.
+
+## Roadmap
+
+SDMap maps what you built. The goal is to follow a release all the way, from
+the requirement to the running system. None of the following works yet, and it
+is a direction, not a promise.
+
+| View | The question it will answer |
+|---|---|
+| **Origin** | Why does this code exist? Requirements, tickets, Git history and tests, linked to the code |
+| **Change** | What does this pull request change? The difference between two maps, and rules that a CI step checks, such as "no controller writes to a table directly" |
+| **Deployment** | What runs where, and how does it get there? Services, stages and the pipeline between them, from sources such as Kubernetes, Helm, Compose and CI definitions |
+| **Environment** | What does this stage really look like? The configuration in effect, the addresses behind it, and what is missing or differs from other stages. Secrets are never shown |
+| **Runtime** | Which way did this request take? Follow it through the map, live or replayed from a recording, with data from Splunk, Elastic or OpenTelemetry. Also: which code never runs, and which calls did the map not know? |
+| **Security** | Is it safe to ship? Known vulnerabilities (CVE) and license rules, from a local database |
+| **Across teams** | Who else does this affect? Queries that go on into the maps of libraries and other systems, across projects and organizations |
+
+You will reach these views through more doors, too: live maps of each release
+in the browser, a web app on the local map server, and an MCP server for
+agents. More languages and frameworks will follow.
 
 ## Documentation
 
-| Topic | Where |
+| I want to … | Read |
 |---|---|
-| Container image, shell function, release | [Installation](docs/installation.md) |
-| Configuration, outputs, analyzers, cache, queries | [Usage](docs/usage.md) |
-| Every command and option, exit codes | [CLI reference](cli/README.md) |
-| Data model, configuration format, map references | [Specification](spec/docs/README.md) |
-| What each plugin reads or writes | READMEs in [`plugins/`](plugins/) |
-| What a plugin provides so that others use its facts, such as activities | [Writing plugins](docs/plugins.md) |
-| Teaching coding agents to use SDMap | [`agents/`](agents/) |
+| install SDMap | [Installation](docs/installation.md) |
+| configure a project and query its map | [Usage](docs/usage.md) |
+| look up a command | [CLI reference](cli/README.md) |
+| teach my coding agent to use SDMap | [Agent Skill](agents/) |
+| understand the data model | [Specification](spec/docs/README.md) |
+| write a plugin | [Writing plugins](docs/plugins.md) |
+| work on SDMap itself | [Contributing](CONTRIBUTING.md) |
 
-## Repository layout
+## License
 
-This repository holds several Mix projects. Each has its own `mix.exs`,
-lockfile, license and changelog, and is released on its own.
+SDMap is licensed under [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt), or under
+a commercial license from the copyright holder. The plugin SDK is under
+Apache-2.0, the specification under Apache-2.0 and CC-BY-4.0. **What SDMap
+generates belongs to you.** [Details](docs/licensing.md)
 
-| Folder | Package | Contents | License |
-|---|---|---|---|
-| [`spec/`](spec/) | `sdmap_spec` | Open specification: data model, snapshot and configuration ([docs](spec/docs/README.md)) | Apache-2.0 (schemas, code), CC-BY-4.0 (text) |
-| [`sdk/`](sdk/) | `sdmap_sdk` | Plugin SDK and behaviours | Apache-2.0 |
-| [`core/`](core/) | `sdmap_core` | Builds the map from a snapshot | AGPL-3.0-only |
-| [`cli/`](cli/) | `sdmap_cli` | Command line interface | AGPL-3.0-only |
-| [`libs/java_archive/`](libs/java_archive/) | `sdmap_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
-| [`libs/java_flow/`](libs/java_flow/) | `sdmap_java_flow` | Where a value in Java code comes from: fields, collections, lambdas and callers, shared by plugins | AGPL-3.0-only |
-| [`libs/files/`](libs/files/) | `sdmap_files` | Files and classpath resources as contracts, shared by plugins | AGPL-3.0-only |
-| [`libs/protobuf_wire/`](libs/protobuf_wire/) | `sdmap_protobuf_wire` | Reader of the Protocol Buffers wire format and of file descriptors, shared by plugins | AGPL-3.0-only |
-| [`libs/beam/`](libs/beam/) | `sdmap_beam` | Reader of BEAM files and of Erlang terms written as text, shared by plugins | AGPL-3.0-only |
-| [`libs/aspectj/`](libs/aspectj/) | `sdmap_aspectj` | Parser and matcher of AspectJ pointcut expressions, shared by plugins | AGPL-3.0-only |
-| [`libs/sql/`](libs/sql/) | `sdmap_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
-| [`libs/cypher/`](libs/cypher/) | `sdmap_cypher` | Reader of Cypher queries: the labels, relationship types and procedures they use | AGPL-3.0-only |
-| [`libs/html/`](libs/html/) | `sdmap_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
-| [`libs/xml/`](libs/xml/) | `sdmap_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
-| [`libs/maven/`](libs/maven/) | `sdmap_maven` | Reader of Maven POMs and of the modules, parents, properties, profiles and dependencies (resolved as Maven does it) of a project (never runs Maven), shared by plugins | AGPL-3.0-only |
-| [`libs/spel/`](libs/spel/) | `sdmap_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
-| [`libs/js/`](libs/js/) | `sdmap_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
-| [`libs/spring_config/`](libs/spring_config/) | `sdmap_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
-| [`libs/reach/`](libs/reach/) | `sdmap_reach` | Where a chain goes on from a contract and the code that offers it, shared by the query and outputs | AGPL-3.0-only |
-| [`libs/uml/`](libs/uml/) | `sdmap_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
-| [`plugins/jar/`](plugins/jar/) | `sdmap_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |
-| [`plugins/spring/`](plugins/spring/) | `sdmap_spring` | Analyzer for Spring (Boot) applications | AGPL-3.0-only |
-| [`plugins/flyway/`](plugins/flyway/) | `sdmap_flyway` | Analyzer for Flyway database migrations | AGPL-3.0-only |
-| [`plugins/html/`](plugins/html/) | `sdmap_html_analyzer` | Analyzer for HTML documents and templates: screens, forms, links, buttons and the requests they send; hosts the dialects of HTML | AGPL-3.0-only |
-| [`plugins/thymeleaf/`](plugins/thymeleaf/) | `sdmap_thymeleaf` | Dialect `thymeleaf` of the HTML analyzer: link expressions, bindings, fragments (shared areas such as a layout's navigation), conditions and message keys | AGPL-3.0-only |
-| [`plugins/thymeleaf_spring/`](plugins/thymeleaf_spring/) | `sdmap_thymeleaf_spring` | Dialect `thymeleaf_spring` of the HTML analyzer: joins Thymeleaf templates with Spring MVC controllers (the page's URL, model classes and fields a form carries and shows, validation errors, message texts) | AGPL-3.0-only |
-| [`plugins/htmx/`](plugins/htmx/) | `sdmap_htmx` | Dialect `htmx` of the HTML analyzer: the requests `hx-get`, `hx-post`, `hx-put`, `hx-patch` and `hx-delete` send, with their trigger, target and swap | AGPL-3.0-only |
-| [`plugins/js/`](plugins/js/) | `sdmap_js_analyzer` | Analyzer for JavaScript in HTML event handlers: the functions a handler calls and the pages it navigates to (parses, never runs scripts) | AGPL-3.0-only |
-| [`plugins/ui/`](plugins/ui/) | `sdmap_ui` | Analyzer for the flow of user interfaces of every technology: where interactions lead, and requests that no code serves | AGPL-3.0-only |
-| [`plugins/jpa/`](plugins/jpa/) | `sdmap_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
-| [`plugins/java_io/`](plugins/java_io/) | `sdmap_java_io` | Analyzer for the files and classpath resources that Java code reads and writes (`java.io`, `java.nio.file`, `Class.getResource`) | AGPL-3.0-only |
-| [`plugins/neo4j/`](plugins/neo4j/) | `sdmap_neo4j` | Analyzer for the nodes, relationships and procedures of Neo4j that Java code uses through the Neo4j Java driver and Neo4j-OGM | AGPL-3.0-only |
-| [`plugins/reactor/`](plugins/reactor/) | `sdmap_reactor` | Analyzer for the chains of operators that Java code writes with Reactor's `Mono` and `Flux` | AGPL-3.0-only |
-| [`plugins/grpc_java/`](plugins/grpc_java/) | `sdmap_grpc_java` | Analyzer for gRPC services and clients in Java code (grpc-java) | AGPL-3.0-only |
-| [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdmap_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
-| [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdmap_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |
-| [`plugins/beam/`](plugins/beam/) | `sdmap_beam_analyzer` | Connector and analyzer for OTP releases (Elixir and Erlang) | AGPL-3.0-only |
-| [`plugins/beam_io/`](plugins/beam_io/) | `sdmap_beam_io` | Analyzer for the files that Elixir and Erlang code reads and writes, the environment variables it reads, and the commands and options of its command line | AGPL-3.0-only |
-| [`plugins/maven/`](plugins/maven/) | `sdmap_maven_analyzer` | Connector and analyzer for Maven projects: the built artifact of every module, its dependencies with their licenses, and the profiles | AGPL-3.0-only |
-| [`plugins/webmap/`](plugins/webmap/) | `sdmap_webmap` | Offline web map output | AGPL-3.0-only |
-| [`plugins/mermaid/`](plugins/mermaid/) | `sdmap_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |
-| [`plugins/json/`](plugins/json/) | `sdmap_json` | The map as one JSON document | AGPL-3.0-only |
-| [`plugins/similarity/`](plugins/similarity/) | `sdmap_similarity` | Inferencers that estimate which data structures hold the same data, and how likely matching contracts meet | AGPL-3.0-only |
-| [`plugins/map_references/`](plugins/map_references/) | `sdmap` | References to the maps of bundled modules | AGPL-3.0-only |
-| [`agents/`](agents/) | not published | Agent Skill and `AGENTS.md` section for coding agents | Apache-2.0 |
-| [`tools/`](tools/) | not published | Repository checks used by CI | AGPL-3.0-only |
-
-Dependencies point one way: `spec <- sdk <- core <- cli`. Libraries in
-`libs/` hold code that several plugins share and depend only on
-`spec`, `sdk` and other libraries, without cycles. Plugins depend on `spec`, `sdk` and libraries, never on
-each other or on the core. The CLI also depends on the built-in plugins,
-which it bundles. CI enforces this, the license of every file, and the licenses of
-all dependencies and vendored files.
-
-## Development
-
-Install the versions in [`.tool-versions`](.tool-versions) (for example with
-`asdf` or `mise`), or use the build stage of the [`Dockerfile`](Dockerfile),
-which has them (`docker build --target build -t sdmap-dev .`, then mount the
-whole repository, for example
-`docker run --rm -it -v "$PWD":/src -w /src/core sdmap-dev mix test`). Work
-inside a project folder:
-
-```sh
-cd core
-mix deps.get
-mix test
-```
-
-Each project runs `mix format --check-formatted`, `mix credo --strict`,
-`mix dialyzer` and `mix test` in CI. The repository checks run from `tools/`:
-
-```sh
-cd tools
-mix sdmap.check.spdx && mix sdmap.check.deps && mix sdmap.check.licenses
-```
-
-Sibling projects are path dependencies during development. Publishing a
-package to Hex requires `SDMAP_HEX=1`, which resolves siblings from Hex instead.
-
-## Licensing
-
-SDMap is dual licensed. The core, the command line interface, the built-in
-plugins and later the server and web app are available under the
-[GNU Affero General Public License v3.0 only](LICENSES/AGPL-3.0-only.txt) and
-under a commercial license from the copyright holder. The plugin SDK is
-licensed under [Apache-2.0](LICENSES/Apache-2.0.txt). The specification is
-licensed under Apache-2.0 for schemas and reference code and
-[CC-BY-4.0](LICENSES/CC-BY-4.0.txt) for its text.
-
-What SDMap generates belongs to you: you decide under which terms you share
-or publish a map, its JSON, Markdown, Mermaid diagrams or web map. The few
-files that the web map output copies from SDMap into every output (its page,
-scripts and style) carry the
-[SDMap Output Exception](LICENSES/AdditionRef-SDMap-output-exception.txt),
-which lets you convey them as part of an output under terms of your choice.
-
-Every source file states its license in an SPDX header. Files that cannot
-carry one, such as JSON, and vendored third-party files, which keep their own
-license, are listed in [`REUSE.toml`](REUSE.toml).
-
-"Software Documentation Map" is a name owned by the project owner.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+SDMap stands for **Software Documentation Map**. The name belongs to the
+project owner.
