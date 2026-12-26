@@ -9,7 +9,8 @@
 # keeps lambdas in its fields and calls them later, one keeps them in
 # objects of the JDK, one runs code by its name (reflection, a service, a
 # proxy, a management bean), and one makes Java call methods by itself
-# (`"" + order`), and one gives lambdas to objects of the JDK that run them later.
+# (`"" + order`), one gives lambdas to objects of the
+# JDK that run them later, and one overrides methods that the JDK calls.
 #
 #   ./build.sh          rebuild handed-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

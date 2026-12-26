@@ -1617,6 +1617,14 @@ may happen from what does happen counts what lies behind such a link as
 possible. A link to a method that the method also calls itself has no
 `handed`.
 
+Of common methods of the JDK the analyzer knows what they run, and
+leaves out the rest: `execute` of an own `ThreadPoolExecutor` runs its
+`beforeExecute` and `afterExecute`, but not its `terminated`. Where such a
+call runs the code in any case and gets one known object
+(`pool.submit(new Job())`, `new Mailer().start()`,
+`pool.invokeAll(List.of(new Job()))`), the link has no `handed`; the node
+still lists the method there.
+
 Where the object is created and the call that names a method of a type
 outside the map is made on it in the same method
 (`Supplier<String> names = new Loader(); names.get()`), the call is a

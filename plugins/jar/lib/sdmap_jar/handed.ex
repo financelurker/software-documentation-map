@@ -22,9 +22,11 @@ defmodule SdmapJar.Handed do
       that may override or implement a method of a library type (see
       `SdmapJavaArchive.Hierarchy.handed/3`). The method gets a `calls`
       link with `handed: true` to each, and the node names them as
-      `handed`. A call that gets `this` may reach what overrides the
-      method further down, so its link has `dispatch: true` like any
-      other.
+      `handed`. Of a method of the JDK that is known to run them on the
+      one object that it gets (see `SdmapJavaArchive.Hooks`), the links
+      are plain, and what it does not run has none. A call that gets
+      `this` may reach what overrides the method further down, so its
+      link has `dispatch: true` like any other.
     * **Called through a library type.** A call that names a method of a
       library type and is made on an object that the method creates, the
       class of which has the method in the source:
@@ -56,7 +58,7 @@ defmodule SdmapJar.Handed do
   """
 
   alias SdmapJar.Kept
-  alias SdmapJavaArchive.{Descriptor, Hierarchy}
+  alias SdmapJavaArchive.{Descriptor, Hierarchy, Hooks}
 
   # Calls by whose names an object of a library runs none of its code.
   @still ~r/^(add|await|bind|cancel|clear|close|contains|equals|has|install|interrupt|is[A-Z]|join|listen|on[A-Z]|register|remove|set|shutdown|size|subscribe|toString|unregister|unsubscribe|with)/
@@ -85,13 +87,16 @@ defmodule SdmapJar.Handed do
       self: self,
       calls: MapSet.new(calls),
       hierarchy: hierarchy,
-      kept: kept
+      kept: kept,
+      started: started(nodes)
     }
 
     {nodes, {gained, _seen}} =
-      Enum.map_reduce(nodes, {[], MapSet.new()}, fn node, {gained, seen} ->
+      nodes
+      |> Enum.with_index()
+      |> Enum.map_reduce({[], MapSet.new()}, fn {node, at}, {gained, seen} ->
         {node, new} =
-          with {node, []} <- step(node, ctx),
+          with {node, []} <- step(node, at, ctx),
                {node, []} <- kept(node, ctx),
                do: stored(node, ctx)
 
@@ -100,10 +105,22 @@ defmodule SdmapJar.Handed do
         {node, {gained ++ new, seen(seen, node, ctx.calls)}}
       end)
 
+    # What one call surely runs is not only possible because of another one.
+    sure = for {target, :called, _} <- gained, into: MapSet.new(), do: target
+    gained = Enum.reject(gained, fn {to, how, _} -> how == :handed and to in sure end)
     {%{flow | "nodes" => nodes}, Enum.uniq_by(gained, &elem(&1, 0))}
   end
 
   def flow(flow, _self, _calls, _hierarchy, _kept), do: {flow, []}
+
+  # The nodes whose object the method starts: `new Thread(new Job()).start()`.
+  defp started(nodes) do
+    for %{"on" => %{"node" => i}, "method" => key} when is_binary(key) <- nodes,
+        {class, name, _descriptor} <- [ref(key)],
+        Hooks.starts?(class, name),
+        into: MapSet.new(),
+        do: i
+  end
 
   defp seen(seen, %{"method" => key}, calls) when is_binary(key),
     do: if(MapSet.member?(calls, key), do: MapSet.put(seen, key), else: seen)
@@ -111,12 +128,12 @@ defmodule SdmapJar.Handed do
   defp seen(seen, _node, _calls), do: seen
 
   # What a call by reflection runs (see `SdmapJavaArchive.Reflection`).
-  defp step(%{"reached" => keys} = node, _ctx) do
+  defp step(%{"reached" => keys} = node, _at, _ctx) do
     how = if node["handed"], do: :handed, else: :called
     {Map.delete(node, "reached"), for(key <- keys, do: {ref(key), how})}
   end
 
-  defp step(%{"kind" => kind, "method" => key} = node, ctx)
+  defp step(%{"kind" => kind, "method" => key} = node, at, ctx)
        when kind in ["call", "create"] and is_binary(key) and not is_map_key(node, "lambda") do
     objects = objects(node, ctx)
 
@@ -125,14 +142,14 @@ defmodule SdmapJar.Handed do
       on = for {:on, class, :created} <- objects, do: class
 
       if Kept.outside?(ctx.hierarchy, ref),
-        do: called(node, ref, on, objects, ctx.hierarchy),
+        do: called(node, ref, on, objects, {ctx.hierarchy, at in ctx.started}),
         else: passed(node, objects, ctx)
     else
       _ -> {node, []}
     end
   end
 
-  defp step(node, _ctx), do: {node, []}
+  defp step(node, _at, _ctx), do: {node, []}
 
   # What Java runs at the node by itself (see `SdmapJavaArchive.Implied`).
   defp implied(%{"implied" => implied} = node, gained) do
@@ -185,40 +202,79 @@ defmodule SdmapJar.Handed do
          {_, name, descriptor} = ref,
          [class],
          objects,
-         hierarchy
+         {hierarchy, _started?} = context
        )
        when name != "<init>" do
     with {:ok, target} <- Hierarchy.resolve(hierarchy, {class, name, descriptor}),
          nil <- Hierarchy.inherited(hierarchy, target) do
       {Map.put(node, "method", key(target)), [{target, :called}]}
     else
-      _ -> handed(node, ref, objects, hierarchy)
+      _ -> handed(node, ref, objects, context)
     end
   end
 
-  defp called(node, ref, _on, objects, hierarchy), do: handed(node, ref, objects, hierarchy)
+  defp called(node, ref, _on, objects, context), do: handed(node, ref, objects, context)
 
-  defp handed(node, {_class, name, descriptor} = ref, objects, hierarchy) do
+  defp handed(node, {_class, _name, descriptor} = ref, objects, {hierarchy, _} = context) do
     types = types(descriptor)
 
     gained =
-      for {at, class, origin} <- objects,
-          at != :on or not (name == "<init>" or accessor?(name, types, descriptor)),
+      for {at, _class, origin} = object <- objects,
           as = if(at == :on, do: declarer(hierarchy, ref), else: Enum.at(types, at)),
           as != nil,
-          target <- Hierarchy.handed(hierarchy, class, as),
+          {target, sure?} <- run(object, as, ref, types, context),
           uniq: true do
-        {target,
-         if(origin == :this and Hierarchy.overridable?(hierarchy, target),
-           do: :dispatched,
-           else: :handed
-         )}
+        {target, how(origin, target, sure? and not one_of?(node, at), hierarchy)}
       end
 
     case gained do
       [] -> {node, []}
       _ -> {Map.put(node, "handed", gained |> Enum.map(&key(elem(&1, 0))) |> Enum.sort()), gained}
     end
+  end
+
+  defp how(origin, target, sure?, hierarchy) do
+    cond do
+      origin == :this and Hierarchy.overridable?(hierarchy, target) -> :dispatched
+      sure? -> :called
+      true -> :handed
+    end
+  end
+
+  # The methods of an object that a call runs, each with whether it does so
+  # in any case.
+  defp run({at, class, _origin}, as, {_, name, descriptor} = ref, types, {hierarchy, started?}) do
+    runs = hooks(at, class, ref, hierarchy, started?)
+
+    if at == :on and runs == nil and (name == "<init>" or accessor?(name, types, descriptor)),
+      do: [],
+      else: hierarchy |> Hierarchy.handed(class, as) |> hooked(runs)
+  end
+
+  # What the JDK runs of the object that a call is made on, or gets.
+  defp hooks(:on, class, {_class, name, _descriptor}, hierarchy, _started?),
+    do: hierarchy |> Hierarchy.base(class) |> Hooks.runs(name)
+
+  defp hooks(_at, _class, {class, name, _descriptor}, _hierarchy, started?),
+    do:
+      if((started? and name == "<init>") or Hooks.runner?(class, name),
+        do: {:tasks, Hooks.tasks()}
+      )
+
+  # Whether the call gets one of several values there.
+  defp one_of?(node, :on), do: is_map_key(node["on"], "one_of")
+  defp one_of?(node, at), do: node["from"] |> Enum.at(at) |> is_map_key("one_of")
+
+  # The methods with whether the call surely runs them.
+  defp hooked(targets, nil), do: Enum.map(targets, &{&1, false})
+
+  defp hooked(targets, {:tasks, sure}),
+    do: Enum.map(targets, fn {_, name, _} = target -> {target, name in sure} end)
+
+  defp hooked(targets, {sure, possible}) do
+    for {_, name, _} = target <- targets,
+        name in sure or name in possible,
+        do: {target, name in sure}
   end
 
   # A call through a library type on what the code keeps, or one that
@@ -262,8 +318,13 @@ defmodule SdmapJar.Handed do
             do: target
 
       case Enum.uniq(held ++ given) do
-        [] -> {node, []}
-        all -> possible(node, all)
+        [] ->
+          {node, []}
+
+        all ->
+          {node, new} = possible(node, all)
+          sure? = held == [] and runs_all?(ref, node, ctx)
+          {node, if(sure?, do: Enum.map(all, &{&1, :called}), else: new)}
       end
     else
       _ -> {node, []}
@@ -271,6 +332,19 @@ defmodule SdmapJar.Handed do
   end
 
   defp stored(node, _ctx), do: {node, []}
+
+  # Whether the call runs each object of a list: `pool.invokeAll(List.of(new Job()))`.
+  defp runs_all?({class, name, _}, %{"from" => [%{"node" => i} | _]}, ctx)
+       when i < tuple_size(ctx.nodes) do
+    with true <- Hooks.runner?(class, name),
+         %{"method" => "java.util.List#of(" <> _, "from" => tasks} <- elem(ctx.nodes, i) do
+      Enum.all?(tasks, &(object(&1, 0, nil, ctx.nodes) != []))
+    else
+      _ -> false
+    end
+  end
+
+  defp runs_all?(_ref, _node, _ctx), do: false
 
   # `get()` of a `ThreadLocal` makes its value, `get(key)` of a map runs nothing.
   defp runs?("get", types, _descriptor, type),

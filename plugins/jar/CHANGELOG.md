@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   possible.
 - The action of a `CyclicBarrier` in a field runs at `await()`, and a task
   that a method gets and forks (`task.fork()`) runs its `compute()`.
+- A call of the JDK on an own subclass of its types reaches only the
+  methods that it runs: `execute` of an own `ThreadPoolExecutor` its
+  `beforeExecute`, not its `terminated`. A task whose class is known and
+  that surely runs (`pool.submit(new Job())`, `new Mailer().start()`) is
+  no longer only possible.
 - A call on an object that comes out of a `Future`, a `CompletableFuture`,
   a queue, an atomic reference or a map leads to the classes that the code
   puts there, also where a helper method or a lambda fills it, instead of

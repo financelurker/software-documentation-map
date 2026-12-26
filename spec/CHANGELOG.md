@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Lambdas" says which code the `jar` analyzer shows as possible or not at
   all where an object of the JDK runs it only later, such as a `Thread`.
   The schemas do not change.
+- "Objects handed to code outside the map" says when a call of the JDK
+  surely runs a method of the object that it gets, and which it never
+  runs. The schemas do not change.
 - `objects` also names what a `create` node of a container holds, and
   what the results of tasks, queues and atomic references hold, also where
   methods of the map pass the container on. The schemas do not change.
