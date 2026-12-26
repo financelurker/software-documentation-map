@@ -38,6 +38,12 @@ SPDX-License-Identifier = "BSD-2-Clause"
 
 # Images in the documentation.
 [[annotations]]
-path = ["docs/images/*.png"]
+path = ["docs/images/*.png", "docs/images/*.gif"]
 SPDX-FileCopyrightText = "2026 financelurker"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+# The configuration of the examples.
+[[annotations]]
+path = ["examples/*/*.json"]
+SPDX-FileCopyrightText = "2026 financelurker"
+SPDX-License-Identifier = "AGPL-3.0-only"

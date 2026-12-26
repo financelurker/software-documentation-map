@@ -1,0 +1,9 @@
+{
+  "config_version": "0.1.0",
+  "name": "Order service",
+  "snapshot": "sdmap/snapshot",
+  "sources": [
+    {"id": "order", "type": "jar", "mode": "refreshed", "options": {"path": "order-app.jar"}}
+  ],
+  "outputs": [{"type": "webmap", "path": "sdmap/map"}]
+}

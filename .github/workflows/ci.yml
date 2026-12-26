@@ -105,6 +105,8 @@ jobs:
         with:
           version-file: .tool-versions
           version-type: strict
+      - name: Compare the JAR of the example with its test fixture
+        run: cmp examples/order-service/order-app.jar plugins/jar/test/fixtures/order-app/order-app.jar
       - name: Rebuild the test JARs and BEAM files and compare bytes
         run: plugins/jar/test/fixtures/sample-app/build.sh --check && plugins/jar/test/fixtures/shop-app/build.sh --check && plugins/jar/test/fixtures/events-app/build.sh --check && plugins/jar/test/fixtures/grpc-app/build.sh --check && plugins/jar/test/fixtures/spring-grpc-app/build.sh --check && plugins/jar/test/fixtures/grpc-spring-app/build.sh --check && plugins/jar/test/fixtures/lognet-app/build.sh --check && plugins/jar/test/fixtures/grpc-clients/build.sh --check && plugins/jar/test/fixtures/grpc-shop/build.sh --check && plugins/jar/test/fixtures/dispatch/build.sh --check && plugins/jar/test/fixtures/external/build.sh --check && plugins/jar/test/fixtures/library/build.sh --check && plugins/jar/test/fixtures/copies/build.sh --check && plugins/jar/test/fixtures/file-app/build.sh --check && plugins/jar/test/fixtures/order-app/build.sh --check && plugins/jar/test/fixtures/order-app-cancel/build.sh --check && plugins/jar/test/fixtures/pipeline-app/build.sh --check && plugins/jar/test/fixtures/http-clients-app/build.sh --check && plugins/jar/test/fixtures/messaging-app/build.sh --check && plugins/jar/test/fixtures/aspects-app/build.sh --check && plugins/jar/test/fixtures/web-aspects-app/build.sh --check && plugins/jar/test/fixtures/security-app/build.sh --check && plugins/jar/test/fixtures/security5-app/build.sh --check && plugins/jar/test/fixtures/aop-app/build.sh --check && plugins/jar/test/fixtures/callbacks-app/build.sh --check && plugins/jar/test/fixtures/petclinic-app/build.sh --check && plugins/jar/test/fixtures/mvc-app/build.sh --check && plugins/jar/test/fixtures/neo4j-app/build.sh --check && plugins/jar/test/fixtures/jdbc-app/build.sh --check && plugins/jar/test/fixtures/injection-app/build.sh --check && plugins/jar/test/fixtures/effects-app/build.sh --check && plugins/jar/test/fixtures/modules/build.sh --check && plugins/jar/test/fixtures/handed-app/build.sh --check && plugins/jar/test/fixtures/cli-app/build.sh --check && libs/java_archive/test/fixtures/control-flow/build.sh --check && libs/java_archive/test/fixtures/copies/build.sh --check && libs/java_archive/test/fixtures/addresses/build.sh --check && libs/java_archive/test/fixtures/paths/build.sh --check && libs/java_flow/test/fixtures/texts/build.sh --check && plugins/beam/test/fixtures/sample-release/build.sh --check
 
@@ -221,6 +223,13 @@ jobs:
         run: |
           .github/scripts/container-map.sh sdmap:alpine petclinic-sdmap petclinic-sdmap-alpine
           .github/scripts/container-map.sh sdmap:debian petclinic-sdmap petclinic-sdmap-debian
+      # The commands of the README's quick start, in the default image.
+      - name: Run the quick start of the README
+        working-directory: examples/order-service
+        run: |
+          docker run --rm -v "$PWD":/work sdmap:alpine run
+          test -s sdmap/map/index.html
+          docker run --rm -v "$PWD":/work sdmap:alpine query impact 'POST /orders' | grep -F 'write «sql» shipments'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: petclinic-map

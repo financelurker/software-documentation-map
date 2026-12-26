@@ -25,6 +25,7 @@ when the change crosses into them.
 | `libs/*` | Parsers and helpers that several plugins share | AGPL-3.0-only |
 | `plugins/*` | Connectors, analyzers, inferencers, outputs | AGPL-3.0-only |
 | `tools/` | Repository checks (not published) | AGPL-3.0-only |
+| `examples/` | Example the quick start of the README runs on (not published) | AGPL-3.0-only |
 | `agents/` | Skill and snippet users copy into their own repositories | Apache-2.0 |
 
 Dependencies point one way: `spec <- sdk <- core <- cli`; libraries and
