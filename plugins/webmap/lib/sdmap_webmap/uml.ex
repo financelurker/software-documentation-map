@@ -472,12 +472,8 @@ defmodule SdmapWebmap.Uml do
   defp parallel_map(list, fun) do
     list
     |> chunks()
-    |> Task.async_stream(&Enum.map(&1, fun),
-      max_concurrency: System.schedulers_online(),
-      ordered: true,
-      timeout: :infinity
-    )
-    |> Enum.flat_map(fn {:ok, results} -> results end)
+    |> SdmapSdk.Parallel.stream(&Enum.map(&1, fun))
+    |> Enum.concat()
   end
 
   # `parallel_map/2` with `shared` as a second argument, which the tasks
@@ -531,16 +527,7 @@ defmodule SdmapWebmap.Uml do
 
   # The chunks mapped on all schedulers if their data is shared, else in
   # turn; in order either way.
-  defp map_chunks(chunks, {:persistent, _}, fun) do
-    chunks
-    |> Task.async_stream(fun,
-      max_concurrency: System.schedulers_online(),
-      ordered: true,
-      timeout: :infinity
-    )
-    |> Stream.map(fn {:ok, made} -> made end)
-  end
-
+  defp map_chunks(chunks, {:persistent, _}, fun), do: SdmapSdk.Parallel.stream(chunks, fun)
   defp map_chunks(chunks, {:own, _}, fun), do: Stream.map(chunks, fun)
 
   # About four chunks for each scheduler.

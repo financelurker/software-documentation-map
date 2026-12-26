@@ -427,12 +427,8 @@ defmodule SdmapBeamIo.Analyzer do
       language = if "elixir" in f.layers, do: :elixir, else: :erlang
       {item, language, Map.new(functions, &{raw_name(&1), &1.id})}
     end)
-    |> Task.async_stream(&read_module(&1, read, source),
-      ordered: true,
-      timeout: :infinity,
-      max_concurrency: System.schedulers_online()
-    )
-    |> Enum.reduce(flows, fn {:ok, read}, acc ->
+    |> SdmapSdk.Parallel.stream(&read_module(&1, read, source))
+    |> Enum.reduce(flows, fn read, acc ->
       Enum.reduce(read, acc, fn {id, nodes}, acc ->
         Map.put(acc, id, %{nodes: nodes, element: ctx.by_id[id]})
       end)

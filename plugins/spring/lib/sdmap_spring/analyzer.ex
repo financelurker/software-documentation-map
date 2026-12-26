@@ -182,7 +182,7 @@ defmodule SdmapSpring.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJavaArchive.{ClassFile, Containers, Descriptor, Properties, Zip}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Parallel}
   alias SdmapSpec.Contract
 
   @path_variable "org.springframework.web.bind.annotation.PathVariable"
@@ -662,7 +662,7 @@ defmodule SdmapSpring.Analyzer do
     # The longest steps depend only on what is known by now, so they run
     # beside the others; each result is taken where the step used to run.
     data_task =
-      beside(fn ->
+      Parallel.async(fn ->
         Data.analyze(
           java,
           classes,
@@ -675,7 +675,7 @@ defmodule SdmapSpring.Analyzer do
       end)
 
     clients_task =
-      beside(fn ->
+      Parallel.async(fn ->
         HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
       end)
 
@@ -692,7 +692,7 @@ defmodule SdmapSpring.Analyzer do
     {components, represents} = components(java, classes)
 
     grpc_task =
-      beside(fn ->
+      Parallel.async(fn ->
         grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
       end)
 
@@ -745,7 +745,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(13)
 
-    {clients, client_problems, unresolved_urls} = taken(clients_task)
+    {clients, client_problems, unresolved_urls} = Parallel.await(clients_task)
 
     archive.step.(14)
 
@@ -782,7 +782,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(19)
 
-    data = taken(data_task)
+    data = Parallel.await(data_task)
 
     archive.step.(20)
 
@@ -812,7 +812,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(24)
 
-    {grpc_elements, grpc_links} = taken(grpc_task)
+    {grpc_elements, grpc_links} = Parallel.await(grpc_task)
 
     archive.step.(25)
 
@@ -2144,25 +2144,6 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # An EAR holds its classes in its modules.
-  # Runs a step in a task of its own; `taken/1` gives its result, or raises
-  # or throws what the step raised or threw, as if it ran in this process.
-  defp beside(fun) do
-    Task.async(fn ->
-      try do
-        {:ok, fun.()}
-      catch
-        kind, reason -> {:failed, kind, reason, __STACKTRACE__}
-      end
-    end)
-  end
-
-  defp taken(task) do
-    case Task.await(task, :infinity) do
-      {:ok, result} -> result
-      {:failed, kind, reason, stacktrace} -> :erlang.raise(kind, reason, stacktrace)
-    end
-  end
-
   defp class_bytes(archive, class) do
     case archive.prefix do
       nil -> {:error, :no_classes}
