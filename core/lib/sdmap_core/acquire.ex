@@ -26,7 +26,7 @@ defmodule SdmapCore.Acquire do
 
   require Logger
 
-  alias SdmapCore.{Config, Plugins, Snapshot}
+  alias SdmapCore.{Config, Isolated, Plugins, Snapshot}
   alias SdmapSdk.{Acquisition, Diagnostic, Item}
 
   @part_name ~r/\A[A-Za-z0-9._-]{1,128}\z/
@@ -165,18 +165,21 @@ defmodule SdmapCore.Acquire do
   end
 
   defp call(connector, source, s, config) do
-    case connector.acquire(source) do
-      {:ok, items} when is_list(items) ->
+    case Isolated.run(source, &connector.acquire/1) do
+      {:ok, {:ok, items}} when is_list(items) ->
         {:ok, %Acquisition{items: items}}
 
-      {:ok, %Acquisition{} = acquisition} ->
+      {:ok, {:ok, %Acquisition{} = acquisition}} ->
         {:ok,
          %{acquisition | diagnostics: Enum.map(acquisition.diagnostics, &located(&1, source))}}
 
-      {:error, %Diagnostic{} = d} ->
+      {:ok, {:error, %Diagnostic{} = d}} ->
         {:error, located(d, source)}
 
-      other ->
+      {:crashed, message} ->
+        {:error, error(:connector_crashed, "the connector failed: #{message}", s, config)}
+
+      {:ok, other} ->
         {:error,
          error(
            :invalid_connector_result,
@@ -185,10 +188,6 @@ defmodule SdmapCore.Acquire do
            config
          )}
     end
-  rescue
-    e ->
-      {:error,
-       error(:connector_crashed, "the connector failed: #{Exception.message(e)}", s, config)}
   end
 
   defp located(diagnostic, source),

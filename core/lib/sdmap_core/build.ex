@@ -36,9 +36,9 @@ defmodule SdmapCore.Build do
      `graph`, `steps`, `containers` and `stored_as` (see `SdmapSdk.Enrichment`). Every element
      type, link type and enriched attribute or layer must be one the analyzer provides
      (`c:SdmapSdk.Analyzer.provides/0`). A
-     failing or crashing analyzer, or an invalid contribution, is reported
-     and left out; the build goes on. Analyzers that require it are
-     skipped.
+     failing or crashing analyzer (`SdmapCore.Isolated`), or an invalid
+     contribution, is reported and left out; the build goes on. Analyzers
+     that require it are skipped.
 
      Steps 2 and 3 are skipped if the map cache (`SdmapCore.MapCache`) has
      their result for the same snapshot, configuration and code; otherwise
@@ -70,6 +70,7 @@ defmodule SdmapCore.Build do
   alias SdmapCore.{
     Config,
     Infer,
+    Isolated,
     MapCache,
     Matches,
     Order,
@@ -625,11 +626,18 @@ defmodule SdmapCore.Build do
   defp run_batch(batch, {listed, plugins, sources, readers, source_ids}, state) do
     {state, view} = view(state)
 
-    runs =
+    ready =
       for analyzer <- batch,
           module = Map.fetch!(plugins.analyzers, analyzer.type),
           Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
-          do: {analyzer, module, runs?(analyzer, module, listed, state, view, sources, readers)}
+          do: {analyzer, module}
+
+    asked = for {analyzer, module} <- ready, not Map.has_key?(listed, analyzer.type), do: module
+    applying = applying(asked, input(state, view, sources, readers, %{}))
+
+    runs =
+      for {analyzer, module} <- ready,
+          do: {analyzer, module, Map.has_key?(listed, analyzer.type) or module in applying}
 
     report = state.progress
 
@@ -638,15 +646,12 @@ defmodule SdmapCore.Build do
           do: {analyzer, module, input(state, view, sources, readers, analyzer.options)}
 
     results =
-      case running do
-        [one] ->
-          [analyzer_result(one, report)]
-
-        _ ->
-          running
-          |> Task.async_stream(&analyzer_result(&1, report), ordered: true, timeout: :infinity)
-          |> Enum.map(fn {:ok, result} -> result end)
-      end
+      running
+      |> Isolated.map(&analyzer_result(&1, report))
+      |> Enum.zip_with(running, fn
+        {:ok, result}, {analyzer, _, _} -> {analyzer.type, result}
+        {:crashed, message}, {analyzer, _, _} -> {analyzer.type, crashed(analyzer, message)}
+      end)
       |> Map.new()
 
     Enum.reduce(runs, state, fn
@@ -657,11 +662,6 @@ defmodule SdmapCore.Build do
         %{state | status: Map.put(state.status, analyzer.type, :not_applicable)}
     end)
   end
-
-  defp runs?(analyzer, module, listed, state, view, sources, readers),
-    do:
-      Map.has_key?(listed, analyzer.type) or
-        applies?(module, input(state, view, sources, readers, %{}))
 
   # What becomes of a candidate that never got to run: a listed one is
   # skipped and reported, any other one did not apply.
@@ -683,12 +683,27 @@ defmodule SdmapCore.Build do
     end
   end
 
-  # An analyzer without the optional callback applies only if listed. A
-  # crash counts as not applying; the analyzer's own run would report it.
+  # The analyzers of `modules` that apply to the input. One without the
+  # optional callback applies only if listed. A crash counts as not
+  # applying; the analyzer's own run would report it. One process asks them
+  # all, since each process gets a copy of what was found so far; only if a
+  # crash ends it, each is asked in a process of its own.
+  defp applying(modules, input) do
+    asked = Enum.filter(modules, &function_exported?(&1, :applies?, 1))
+
+    case asked != [] and Isolated.run(input, &Enum.filter(asked, fn m -> applies?(m, &1) end)) do
+      false -> []
+      {:ok, applying} -> applying
+      {:crashed, _message} -> Enum.filter(asked, &alone?(&1, input))
+    end
+  end
+
+  defp alone?(module, input), do: Isolated.run(input, &applies?(module, &1)) == {:ok, true}
+
   defp applies?(module, input) do
-    function_exported?(module, :applies?, 1) and module.applies?(input) == true
-  rescue
-    _ -> false
+    module.applies?(input) == true
+  catch
+    _, _ -> false
   end
 
   # The elements and links found so far, sorted as in a map. They are
@@ -818,7 +833,18 @@ defmodule SdmapCore.Build do
       "analyzer #{analyzer.type} took #{System.monotonic_time(:millisecond) - started} ms"
     )
 
-    {type, result}
+    result
+  end
+
+  defp crashed(analyzer, message) do
+    {:error,
+     [
+       Diagnostic.error(
+         :analyzer_crashed,
+         "the analyzer failed: #{message}",
+         location(analyzer)
+       )
+     ]}
   end
 
   defp merge_result(state, analyzer, module, result, source_ids) do
@@ -873,10 +899,6 @@ defmodule SdmapCore.Build do
            )
          ]}
     end
-  rescue
-    e ->
-      {:error,
-       [Diagnostic.error(:analyzer_crashed, "the analyzer failed: #{Exception.message(e)}", loc)]}
   end
 
   defp locate(%Diagnostic{} = d, loc), do: %{d | location: Map.merge(loc, d.location)}
@@ -1519,14 +1541,17 @@ defmodule SdmapCore.Build do
   end
 
   defp call_output(module, input, options, loc) do
-    case module.render(input, options) do
-      {:ok, files} when is_list(files) ->
+    case Isolated.run(input, &module.render(&1, options)) do
+      {:ok, {:ok, files}} when is_list(files) ->
         {:ok, files}
 
-      {:error, %Diagnostic{} = d} ->
+      {:ok, {:error, %Diagnostic{} = d}} ->
         {:error, [locate(d, loc)]}
 
-      other ->
+      {:crashed, message} ->
+        {:error, [Diagnostic.error(:output_crashed, "the output failed: #{message}", loc)]}
+
+      {:ok, other} ->
         {:error,
          [
            Diagnostic.error(
@@ -1536,9 +1561,5 @@ defmodule SdmapCore.Build do
            )
          ]}
     end
-  rescue
-    e ->
-      {:error,
-       [Diagnostic.error(:output_crashed, "the output failed: #{Exception.message(e)}", loc)]}
   end
 end

@@ -24,7 +24,7 @@ defmodule SdmapCore.Infer do
 
   require Logger
 
-  alias SdmapCore.{Config, Plugins}
+  alias SdmapCore.{Config, Isolated, Plugins}
   alias SdmapSdk.{Diagnostic, Element, Inference, Inferencer, Link}
 
   @kinds ["similar", "family", "match"]
@@ -95,16 +95,20 @@ defmodule SdmapCore.Infer do
   end
 
   defp call(module, input, loc) do
-    case module.infer(input) do
-      {:ok, %Inferencer.Result{} = r} ->
+    case Isolated.run(input, &module.infer/1) do
+      {:ok, {:ok, %Inferencer.Result{} = r}} ->
         if Enum.all?(r.diagnostics, &match?(%Diagnostic{}, &1)),
           do: {:ok, r},
           else: invalid("a diagnostic is not an SdmapSdk.Diagnostic", loc)
 
-      {:error, %Diagnostic{} = d} ->
+      {:ok, {:error, %Diagnostic{} = d}} ->
         {:error, [locate(d, loc)]}
 
-      other ->
+      {:crashed, message} ->
+        {:error,
+         [Diagnostic.error(:inferencer_crashed, "the inferencer failed: #{message}", loc)]}
+
+      {:ok, other} ->
         {:error,
          [
            Diagnostic.error(
@@ -114,16 +118,6 @@ defmodule SdmapCore.Infer do
            )
          ]}
     end
-  rescue
-    e ->
-      {:error,
-       [
-         Diagnostic.error(
-           :inferencer_crashed,
-           "the inferencer failed: #{Exception.message(e)}",
-           loc
-         )
-       ]}
   end
 
   defp check(inferences, earlier, element_ids, loc) do
