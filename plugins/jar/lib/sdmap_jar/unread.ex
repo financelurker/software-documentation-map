@@ -68,18 +68,23 @@ defmodule SdmapJar.Unread do
     }
   end
 
-  @doc """
-  Whether each field of that name that the nodes of a method use is one of
-  the `fields`.
-  """
-  @spec all?(MapSet.t({String.t(), String.t()}), tuple(), String.t()) :: boolean()
-  def all?(fields, nodes, name) do
-    classes =
-      for %{"kind" => kind, "field" => ^name, "class" => class} when kind in ["read", "write"] <-
-            Tuple.to_list(nodes),
+  @doc "The classes of the fields that the nodes of a method use, by the name of the field."
+  @spec classes([map()]) :: %{String.t() => [String.t()]}
+  def classes(nodes) do
+    used =
+      for %{"kind" => kind, "field" => name, "class" => class} when kind in ["read", "write"] <-
+            nodes,
           uniq: true,
-          do: class
+          do: {name, class}
 
+    Enum.group_by(used, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  @doc "Whether each field of that name that a method uses (`classes/1`) is one of the `fields`."
+  @spec all?(MapSet.t({String.t(), String.t()}), %{String.t() => [String.t()]}, String.t()) ::
+          boolean()
+  def all?(fields, classes, name) do
+    classes = classes[name] || []
     classes != [] and Enum.all?(classes, &({&1, name} in fields))
   end
 

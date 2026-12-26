@@ -37,7 +37,7 @@ defmodule SdmapJar.Kept do
   caller runs that passes an object there.
   """
 
-  alias SdmapJavaArchive.{Descriptor, Hierarchy}
+  alias SdmapJavaArchive.{Descriptor, Hierarchy, Later}
 
   @typedoc """
   What is kept: a lambda by the name and descriptor of the interface
@@ -446,8 +446,11 @@ defmodule SdmapJar.Kept do
       %{"lambda" => true, "method" => key} ->
         for {^key, lambda} <- ctx.lambdas, do: lambda
 
-      %{"method" => "java.util." <> _, "from" => from} = node when not is_map_key(node, "on") ->
-        from |> Enum.flat_map(&made(&1, ctx, depth - 1)) |> Enum.map(&element/1)
+      %{"method" => "java.util." <> _ = key, "from" => from} = node
+      when not is_map_key(node, "on") ->
+        if Later.keeper(key),
+          do: holding(node, ctx, depth),
+          else: from |> Enum.flat_map(&made(&1, ctx, depth - 1)) |> Enum.map(&element/1)
 
       %{"kind" => "create", "class" => class} = node ->
         [{:object, class, :itself} | holding(node, ctx, depth)]

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Later`: which objects of the JDK only keep the
+  functions that they get, and what runs these.
 - `SdmapJavaArchive.Holders`: what the collections, maps, futures, queues
   and atomic references of the JDK hold, as one table.
   `SdmapJavaArchive.Objects` follows objects through all of them, through
