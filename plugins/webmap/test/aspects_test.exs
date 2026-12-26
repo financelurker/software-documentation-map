@@ -78,7 +78,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              offered: %{},
              callbacks: %{},
              leaving: %{},
-             intercepted: %{}
+             intercepted: %{},
+             object: index.object
            }
 
     assert Aspects.own(index, c.run.id) == []
@@ -162,21 +163,29 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     assert Aspects.index(Enum.reverse(links), by_id).leaving == index.leaving
   end
 
-  test "a proxy frames calls from other classes only", c do
+  test "a proxy frames calls on other objects only", c do
     tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy")
     index = Aspects.index([tx], c.by_id)
 
     assert {[["«transaction»", "framework", "around"]], :always} =
              Aspects.call(index, c.run.id, c.class.id, nil)
 
-    assert Aspects.call(index, c.run.id, c.class.id, c.class.id) == {[], :always}
+    assert Aspects.call(index, c.run.id, c.class.id, c.helper) == {[], :always}
     assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.run.id, c.tx]
+
+    # On another object, the class of the caller does not matter.
+    on = fn object -> Aspects.index([tx], c.by_id, fn _from, _to -> object end) end
+    assert {[_], :always} = Aspects.call(on.(:outside), c.run.id, c.class.id, c.helper)
+    assert Aspects.call(on.(:inside), c.run.id, c.class.id, c.filter) == {[], :always}
+
+    assert {[["«transaction» (possible)", "framework", "around"]], :always} =
+             Aspects.call(on.(:mixed), c.run.id, c.class.id, c.filter)
 
     stop = put_in(tx.attributes["proceeds"], "never")
     index = Aspects.index([stop], c.by_id)
     assert {[_], :never} = Aspects.call(index, c.run.id, c.class.id, nil)
     assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.tx]
-    assert Aspects.running(index, c.run.id, c.class.id, c.class.id) == nil
+    assert Aspects.running(index, c.run.id, c.class.id, c.helper) == nil
   end
 
   test "frames of an offered contract go round the activity, sorted by order", c do
@@ -282,8 +291,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     frame = ["Callbacks · Order", "callbacks", "persist", "", "Service.helper"]
     index = Aspects.index(links, by_id)
-    assert Aspects.call(index, c.run.id, c.class.id, c.filter.parent) == {[frame], :always}
-    assert Aspects.call(index, bulk.id, c.class.id, c.filter.parent) == {[], :always}
+    assert Aspects.call(index, c.run.id, c.class.id, c.filter) == {[frame], :always}
+    assert Aspects.call(index, bulk.id, c.class.id, c.filter) == {[], :always}
     assert Aspects.index(Enum.reverse(links), by_id) == index
 
     # What the callback writes is an effect of the call that runs it.
@@ -316,10 +325,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       index = Aspects.index(links, by_id)
       class = &by_id[&1].parent
 
-      intercepted = fn from, to ->
-        ids = Aspects.running(index, to, class.(to), class.(from))
-        ids && {ids, class.(to) == class.(from)}
-      end
+      intercepted = &Aspects.running(index, &2, class.(&2), by_id[&1])
 
       SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted)
     end
@@ -327,7 +333,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     # log is effect 0, orders effect 1.
     found = effects.([])
     assert found.by_method[c.run.id] == {0b10, 0b10}
-    assert found.by_method[{c.run.id, false}] == {0b10, 0b11}
+    assert found.by_method[{c.run.id, [c.run.id, c.operation.id]}] == {0b10, 0b11}
     assert found.by_method[c.filter.id] == {0, 0b11}
     # A call within the class does not pass the proxy.
     assert found.by_method[c.helper.id] == {0, 0b10}
@@ -377,10 +383,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     index = Aspects.index(links, by_id)
     class = &by_id[&1].parent
 
-    intercepted = fn from, to ->
-      ids = Aspects.running(index, to, class.(to), class.(from))
-      ids && {ids, class.(to) == class.(from)}
-    end
+    intercepted = &Aspects.running(index, &2, class.(&2), by_id[&1])
 
     proceeds = SdmapUml.Sequence.proceeds(Map.values(by_id), links)
     numbers = by_id |> Map.keys() |> Enum.sort() |> Enum.with_index() |> Map.new()

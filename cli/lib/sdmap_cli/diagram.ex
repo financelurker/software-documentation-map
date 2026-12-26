@@ -194,7 +194,8 @@ defmodule SdmapCli.Diagram do
              {Map.new(elements, &{&1.id, &1}), Sequence.calls(links),
               Sequence.crossings(elements, links),
               Sequence.dispatches(elements, links, built.call_targets),
-              SdmapUml.Prepare.builders(elements), Sequence.aspects(elements, links)}
+              SdmapUml.Prepare.builders(elements),
+              Sequence.aspects(elements, links, built.call_targets)}
            end,
            abstract: &direct_abstract(config, elements, links, &1),
            structures: fn -> direct_structures(elements, links) end
@@ -520,12 +521,22 @@ defmodule SdmapCli.Diagram do
           interceptors: &Map.get(interceptors, &1, []),
           callbacks: callbacks,
           outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
-          proceeds: Sequence.proceeds(elements, links)
+          proceeds: Sequence.proceeds(elements, links),
+          object: index |> objects(links) |> SdmapReach.Passing.lookup(implementations)
         }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),
      Sequence.dispatches(links, by_id, implementations, reached),
      SdmapUml.Prepare.builders(data_types), aspects}
+  end
+
+  # The objects that the calls among links are made on, as
+  # `SdmapReach.Passing.find/1` has them from the whole map.
+  defp objects(index, links) do
+    for %{type: "calls"} = l <- links,
+        object = Index.object(index, l.from, l.to),
+        into: %{},
+        do: {{l.from, l.to}, object}
   end
 
   # The ids of the methods that the dispatched calls among links reach, as

@@ -110,8 +110,10 @@ its tables with their columns, types and primary keys.
   an activity, the frames of the method itself (or of the entry it
   serves) go round the whole activity and those of a called method round
   the call; in a sequence diagram, round the whole flow and round the
-  `ref` frame of the call. A call within the same class is not framed by
-  an interceptor attached through a proxy, since it does not pass it.
+  `ref` frame of the call. A call on `this`, or on an object that the
+  code makes itself, is not framed by an interceptor attached through a
+  proxy, since it does not pass it; where only some calls do, the label
+  ends with `(possible)`.
   In an activity, a frame whose code has effects holds a step for them
   before the call (`before proceed()`), after it (`after proceed()`), or
   both, with the tables, calls and messages of that part beside it; the

@@ -2008,8 +2008,8 @@ A chain of interactions is followed like this:
    it, `after_throwing` only if it fails. Their code is followed like any
    other; code with a [step](#steps-of-a-control-flow) `proceed` runs the
    place and the code further inside there, and what it does behind that
-   step after them. With `mechanism: proxy`, this holds only for a call from another
-   class. Behind code with `proceeds: never`, neither the place nor the
+   step after them. With `mechanism: proxy`, this holds only for a call
+   that [passes the proxy](#calls-that-pass-a-proxy). Behind code with `proceeds: never`, neither the place nor the
    code further inside runs; with `proceeds: possible`, or where the code
    with `proceeds` is itself `heuristic`, they may run. Of two at the same
    `stage` and `order`, either may be the outer one, so each only may run
@@ -2038,6 +2038,27 @@ A chain of interactions is followed like this:
    chain that passes it. A reader that goes backwards, from a contract
    to what sets it off, leaves out accordingly what the shared code
    receives in another application, and the code of that application.
+
+### Calls that pass a proxy
+
+A framework hands out a proxy in place of its object, so a call passes
+the proxy if it is made on what the framework handed out, whatever the
+class of the caller is. Where the caller's [`control_flow`](#control-flow)
+is not `truncated`, the object of a `call` node (see
+[below](#narrowing-a-dispatched-call)) tells:
+
+- `this`, also where code hands it on (an inner class calls its outer
+  object), and an object that a `create` node of the code makes: the call
+  does not pass the proxy;
+- an object from an injection point (`points` of an `injects` link), also
+  through calls of methods outside the map (`provider.getObject()`): it
+  passes the proxy, even if the caller is of the same class;
+- any other object: a call from another class passes the proxy, one from
+  the same class may.
+
+A `calls` link stands for all its nodes: if only some of them pass the
+proxy, the code behind it may run. Without such a control flow, a call
+from another class passes the proxy, and one from the same class does not.
 
 ### Narrowing a dispatched call
 
@@ -2145,7 +2166,7 @@ Each `intercepts` link answers four questions:
 | What runs? | `from` | the **advice**: the method that runs (an `@Around` method, `doFilter`, `preHandle` …), or, where it is not in the map, the interceptor's [component](#aspects) |
 | Where? | `to`, and `side` for a contract | the **join point**: the execution of a method (the method, or a container for every method within it that the mechanism reaches); handling or using a contract (`side`: `in` or `out`); everything that goes through a client of the setup; an event in the life of objects of a class (`event`) |
 | When? | `phase` | `before`, `after_returning`, `after_throwing`, `after` (in any case, as `finally`), `around` |
-| How is it attached? | `mechanism`, `binding` | `mechanism`: `proxy` (the framework wraps the object; only calls from another class pass it), `weaving` (woven into the code; every call passes it), `pipeline` (a chain of filters or interceptors at a contract or client), `callback` (the framework calls it at an event). `binding`: `annotation` (a mark at the place), `registration` (code or configuration names the place), `pattern` (a pointcut or path pattern), `global` (every place the mechanism reaches) |
+| How is it attached? | `mechanism`, `binding` | `mechanism`: `proxy` (the framework wraps the object; only calls on the object that it hands out pass it), `weaving` (woven into the code; every call passes it), `pipeline` (a chain of filters or interceptors at a contract or client), `callback` (the framework calls it at an event). `binding`: `annotation` (a mark at the place), `registration` (code or configuration names the place), `pattern` (a pointcut or path pattern), `global` (every place the mechanism reaches) |
 
 Further attributes of the link:
 
@@ -2226,8 +2247,8 @@ Analyzers follow these rules:
    proxy cannot reach (for Spring: `private` or `static` methods, and
    `final` methods of class-based proxies) gets no link. A link to a
    container that holds such methods names the ones it stands for in
-   `scope.methods`, so that every reader counts the same methods. A call within the
-   same class does not pass the proxy; readers apply this when following
+   `scope.methods`, so that every reader counts the same methods. A call on the
+   object itself does not pass the proxy; readers apply this when following
    a chain (rule 7 there).
 4. **Never guessed.** A pattern, bean name or expression that an analyzer
    cannot resolve gives a warning, not a link.

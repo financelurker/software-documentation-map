@@ -30,6 +30,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   `[label, "callbacks", events, before, after]`.
   """
 
+  alias SdmapReach.Passing
   alias SdmapSdk.Aspect.Index
   alias SdmapUml.Aspects
 
@@ -40,7 +41,8 @@ defmodule SdmapWebmap.Activity.Aspects do
           offered: %{String.t() => [String.t()]},
           callbacks: %{String.t() => [Aspects.callbacks()]},
           leaving: %{{String.t(), String.t()} => [list()]},
-          intercepted: %{String.t() => {[String.t()], non_neg_integer()}}
+          intercepted: %{String.t() => {[String.t()], non_neg_integer()}},
+          object: (String.t(), String.t() -> Passing.object() | nil)
         }
 
   @typedoc "One frame, as `SdmapUml.Aspects` describes a link."
@@ -53,9 +55,16 @@ defmodule SdmapWebmap.Activity.Aspects do
   @leaving ~w(requests publishes)
   @contracts ~w(operation channel dataset trigger)
 
-  @doc "What intercepts each method and contract of the map."
-  @spec index([SdmapSdk.Link.t()], %{String.t() => SdmapSdk.Element.t()}) :: t()
-  def index(links, by_id) do
+  @doc """
+  What intercepts each method and contract of the map. `object` gives the
+  object that a method calls another on (`SdmapReach.Passing.lookup/2`).
+  """
+  @spec index(
+          [SdmapSdk.Link.t()],
+          %{String.t() => SdmapSdk.Element.t()},
+          (String.t(), String.t() -> SdmapReach.Passing.object() | nil)
+        ) :: t()
+  def index(links, by_id, object \\ fn _from, _to -> nil end) do
     intercepts = for %SdmapSdk.Link{type: "intercepts"} = l <- links, do: l
 
     if intercepts == [] do
@@ -65,10 +74,11 @@ defmodule SdmapWebmap.Activity.Aspects do
         offered: %{},
         callbacks: %{},
         leaving: %{},
-        intercepted: %{}
+        intercepted: %{},
+        object: object
       }
     else
-      build(intercepts, links, by_id)
+      intercepts |> build(links, by_id) |> Map.put(:object, object)
     end
   end
 
@@ -208,22 +218,22 @@ defmodule SdmapWebmap.Activity.Aspects do
   end
 
   @doc """
-  The frames around a call of `callee` from code of the class `caller`,
-  outermost first, and whether the code they stand for lets it run
+  The frames around a call of `callee` from the method `caller` (nil for
+  code outside the map), outermost first, and whether the code they stand for lets it run
   (`SdmapSdk.Aspect.Index.runs/1`). Only what the call passes is there
-  (`SdmapSdk.Aspect.Index.passes?/3`): a call from the same class does not
-  pass a proxy. The callbacks of the callee's accesses come last.
+  (`SdmapReach.Passing.passes/4`): a call on the same object does not pass
+  a proxy. The callbacks of the callee's accesses come last.
   `json` writes each frame but these.
   """
   @spec call(
           t(),
           String.t(),
           String.t() | nil,
-          String.t() | nil,
+          SdmapSdk.Element.t() | nil,
           (Aspects.frame() -> list())
         ) :: {[list()], Index.runs()}
-  def call(index, callee, callee_class, caller_class, json \\ & &1.json) do
-    entries = passed(index, callee, callee_class, caller_class)
+  def call(index, callee, callee_class, caller, json \\ & &1.json) do
+    entries = passed(index, callee, callee_class, caller)
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
     {frames(entries, json) ++ callbacks(index, callee), runs}
   end
@@ -249,10 +259,19 @@ defmodule SdmapWebmap.Activity.Aspects do
        for(e <- later, do: {e, e.link.from})}
   end
 
-  defp passed(index, callee, callee_class, caller_class) do
+  defp passed(index, callee, callee_class, caller) do
+    object = caller && index.object.(caller.id, callee)
+    caller_class = caller && caller.parent
+
     index.methods
     |> Map.get(callee, [])
-    |> Enum.filter(&Index.passes?(&1.link, caller_class, callee_class))
+    |> Enum.flat_map(fn entry ->
+      case Passing.passes(entry.link, object, caller_class, callee_class) do
+        :yes -> [entry]
+        :maybe -> [Aspects.possible(entry)]
+        :no -> []
+      end
+    end)
   end
 
   @doc """
@@ -260,9 +279,10 @@ defmodule SdmapWebmap.Activity.Aspects do
   the ids of the code that intercepts it, and of the callee, without what
   never runs; else `nil`.
   """
-  @spec running(t(), String.t(), String.t() | nil, String.t() | nil) :: [String.t()] | nil
-  def running(index, callee, callee_class, caller_class) do
-    case passed(index, callee, callee_class, caller_class) do
+  @spec running(t(), String.t(), String.t() | nil, SdmapSdk.Element.t() | nil) ::
+          [String.t()] | nil
+  def running(index, callee, callee_class, caller) do
+    case passed(index, callee, callee_class, caller) do
       [] ->
         nil
 

@@ -40,14 +40,16 @@ defmodule SdmapCore.Query.Aspects do
   @typedoc """
   How the index is read (`t:SdmapSdk.Aspect.Index.access/0`), with an
   optional `resolve` that stands for `SdmapSdk.Aspect.Index.resolve/2`,
-  such as one that keeps what it resolved.
+  such as one that keeps what it resolved, and `object`, which gives the
+  object that a method calls another on (`SdmapReach.Passing.find/1`).
   """
   @type access :: %{
           required(:element) => (String.t() -> Element.t() | nil),
           required(:intercepts_to) => (String.t() -> [Link.t()]),
           required(:represented_by) => (String.t() -> [String.t()]),
           optional(:mapped_by) => (String.t() -> [String.t()]),
-          optional(:resolve) => (String.t() -> [Link.t()])
+          optional(:resolve) => (String.t() -> [Link.t()]),
+          optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.object() | nil)
         }
 
   @doc """
@@ -333,7 +335,7 @@ defmodule SdmapCore.Query.Aspects do
     own =
       access
       |> resolve(target.id)
-      |> Enum.filter(&Resolver.passes?(&1, caller, target.parent))
+      |> SdmapReach.Passing.through(object(access, link), caller, target.parent)
 
     Resolver.outside_in(offered ++ own)
   end
@@ -343,6 +345,9 @@ defmodule SdmapCore.Query.Aspects do
       do: Resolver.outgoing(access, %{link | to: target.id}),
       else: []
   end
+
+  defp object(%{object: object}, %Link{type: "calls"} = link), do: object.(link.from, link.to)
+  defp object(_access, _link), do: nil
 
   # `SdmapSdk.Aspect.Index.resolve/2`, or the access's own `resolve` if it
   # brings one (one that keeps what it resolved).

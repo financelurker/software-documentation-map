@@ -116,7 +116,7 @@ defmodule SdmapUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmapReach.CallTargets
+  alias SdmapReach.{CallTargets, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Mermaid, Signature}
@@ -195,7 +195,8 @@ defmodule SdmapUml.Sequence do
   through the life of entity objects (`SdmapUml.Aspects.callbacks/2`) and
   `outgoing`, what a call that leaves code along a link passes
   (`SdmapSdk.Aspect.Index.outgoing/2`), and where the code that intercepts
-  goes on (`t:proceeds/0`). The interceptors alone stand for a
+  goes on (`t:proceeds/0`), and the object that a method calls another on
+  (`SdmapReach.Passing.lookup/2`). The interceptors alone stand for a
   map without callbacks or outgoing calls.
   """
   @type aspects ::
@@ -204,7 +205,8 @@ defmodule SdmapUml.Sequence do
               required(:interceptors) => interceptors(),
               required(:callbacks) => %{String.t() => [Aspects.callbacks()]},
               optional(:outgoing) => (SdmapSdk.Link.t() -> [SdmapSdk.Link.t()]),
-              optional(:proceeds) => proceeds()
+              optional(:proceeds) => proceeds(),
+              optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.object() | nil)
             }
 
   @typedoc """
@@ -490,10 +492,11 @@ defmodule SdmapUml.Sequence do
   from the outside in, `SdmapSdk.Aspect.Index.interceptors/2`) and the
   callbacks round accesses through the life of entity objects
   (`SdmapUml.Aspects.callbacks/2`), or `nil` if the map has no `intercepts`
-  links.
+  links. `targets` is what the calls of the map run, if the caller has it.
   """
-  @spec aspects([SdmapSdk.Element.t()], [SdmapSdk.Link.t()]) :: aspects() | nil
-  def aspects(elements, links) do
+  @spec aspects([SdmapSdk.Element.t()], [SdmapSdk.Link.t()], CallTargets.t() | nil) ::
+          aspects() | nil
+  def aspects(elements, links, targets \\ nil) do
     if Enum.any?(links, &(&1.type == "intercepts")) do
       by_id = Map.new(elements, &{&1.id, &1})
       index = Index.new(by_id, links)
@@ -509,7 +512,8 @@ defmodule SdmapUml.Sequence do
         interceptors: &Index.interceptors(index, &1),
         callbacks: Aspects.callbacks(by_id, links),
         outgoing: &Index.outgoing(access, &1),
-        proceeds: proceeds(elements, links)
+        proceeds: proceeds(elements, links),
+        object: CallTargets.object(targets || CallTargets.find(elements, links), by_id)
       }
     end
   end
@@ -892,7 +896,7 @@ defmodule SdmapUml.Sequence do
     links =
       node.method.id
       |> interceptors(aspects).()
-      |> Enum.filter(&Index.passes?(&1, caller_class, callee_class))
+      |> Passing.through(object(aspects, caller, node.method), caller_class, callee_class)
 
     callbacks = callbacks_of(aspects, node.method.id)
 
@@ -908,6 +912,9 @@ defmodule SdmapUml.Sequence do
        count}
     end
   end
+
+  defp object(%{object: object}, %Element{id: from}, %Element{id: to}), do: object.(from, to)
+  defp object(_aspects, _caller, _method), do: nil
 
   # A call that never runs, without the calls below it.
   defp stopped(node, count), do: {%{node | calls: []}, count - size(node.calls)}

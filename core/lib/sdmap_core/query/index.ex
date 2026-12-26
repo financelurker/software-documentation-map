@@ -51,6 +51,9 @@ defmodule SdmapCore.Query.Index do
         the methods with such a call that may reach the method,
       * `{{:certain, from, to}, ids}`: the methods that such a call
         reaches for sure, where the method is entered on several beans,
+      * `{{:object, from, to}, object}`: the object that a call is made on,
+        where it decides whether the call passes a proxy (see
+        `SdmapReach.Passing`),
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
       * `{:homes, sources}`: the applications that share code (see
@@ -138,6 +141,7 @@ defmodule SdmapCore.Query.Index do
   defp rows(elements, links, extra) do
     elements = sorted(elements, & &1.id)
     certain = Dispatched.certain(links)
+    objects = Dispatched.objects(links)
     {links, reaches} = Dispatched.split(links)
     links = sorted(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
@@ -154,6 +158,7 @@ defmodule SdmapCore.Query.Index do
       refs(elements),
       chain(elements, known, by_id),
       reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
+      for({{from, to}, object} <- objects, do: {{:object, from, to}, object}),
       {:containers, SdmapSdk.Containers.all(elements)},
       {:homes, SdmapReach.homes(known, &by_id[&1])},
       {:entries, entries},
@@ -512,6 +517,13 @@ defmodule SdmapCore.Query.Index do
   """
   @spec certain(t(), String.t(), String.t()) :: [String.t()]
   def certain(index, from, to), do: lookup(index, {:certain, from, to}, [])
+
+  @doc """
+  The object that the call of the method `to` in the method `from` is
+  made on, as `SdmapReach.Passing.find/1` has it, or nil.
+  """
+  @spec object(t(), String.t(), String.t()) :: SdmapReach.Passing.object() | nil
+  def object(index, from, to), do: lookup(index, {:object, from, to}, nil)
 
   @doc """
   The ids of the methods with a dispatched call that `reaches/3` says may

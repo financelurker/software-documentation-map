@@ -327,6 +327,7 @@ defmodule SdmapCore.Query.Scan do
   end
 
   defp chain_graph(elements, links) do
+    objects = Dispatched.objects(links)
     {links, reaches} = Dispatched.split(links)
     by_id = Map.new(elements, &{&1.id, &1})
     present = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
@@ -370,6 +371,7 @@ defmodule SdmapCore.Query.Scan do
         |> Enum.filter(&(&1.type in ["overrides", "implements"]))
         |> Enum.group_by(& &1.to, & &1.from),
       reaches: reaches,
+      objects: objects,
       contracts: contracts,
       homes: Reach.homes(present, &by_id[&1]),
       intercepts: present |> Enum.filter(&(&1.type == "intercepts")) |> Enum.group_by(& &1.to),
@@ -403,13 +405,14 @@ defmodule SdmapCore.Query.Scan do
         do: {l, graph.by_id[l.to], false}
   end
 
-  # How `SdmapSdk.Aspect.Index.resolve/2` reads the graph.
+  # How `SdmapCore.Query.Aspects` reads the graph.
   defp aspect_access(graph) do
     %{
       element: &graph.by_id[&1],
       intercepts_to: &Map.get(graph.intercepts, &1, []),
       represented_by: &Map.get(graph.represented_by, &1, []),
-      mapped_by: &Map.get(graph.mapped_by, &1, [])
+      mapped_by: &Map.get(graph.mapped_by, &1, []),
+      object: &graph.objects[{&1, &2}]
     }
   end
 

@@ -362,6 +362,34 @@ defmodule SdmapUml.SequenceAspectsTest do
     refute text =~ "proceed"
   end
 
+  test "a call on an injected object of the same class passes the proxy" do
+    {elements, links} = shop()
+    [service, place, check] = for n <- ["Service", "place()", "check()"], do: named(elements, n)
+
+    injects =
+      Link.new("injects", service.id, service.id, %{
+        "points" => [%{"field" => "self", "beans" => [service.key]}]
+      })
+
+    frames = fn objects ->
+      nodes = for on <- objects, do: %{"kind" => "call", "method" => check.key, "on" => on}
+      flow = %{"control_flow" => %{"nodes" => [%{"kind" => "initial"} | nodes]}}
+      place = %{place | attributes: flow}
+      elements = [place | List.delete(elements, named(elements, "place()"))]
+      {_, _, text} = diagram(elements, [injects | links], 3)
+      for line <- body(text), line =~ "transaction", do: line =~ "possible"
+    end
+
+    this = %{"this" => true}
+    self = %{"field" => "self", "of" => this}
+    # The transaction round place, and the one round check.
+    assert frames.([this]) == [false]
+    assert frames.([self]) == [false, false]
+    assert frames.([self, this]) == [false, true]
+  end
+
+  defp named(elements, name), do: Enum.find(elements, &(&1.name == name))
+
   test "a call that code makes before and after it goes on is there twice" do
     element = &element("function", "p.A##{&1}()", name: "#{&1}()", attributes: &2)
     [a, b, c] = for name <- ~w(a b c), do: element.(name, %{})

@@ -2483,6 +2483,12 @@ defmodule SdmapWebmap.ActivityTest do
     assert effects.entered[invoice.id][send.id] == 1
     assert effects.entered[orders.id][send.id] == 2
 
+    # Also where something intercepts what the shared method calls.
+    round = &if(&1 == send.id, do: [&2])
+    effects = Activity.effects(links, by_id, %{}, %{}, round)
+    assert effects.entered[invoice.id][send.id] == 1
+    assert effects.entered[orders.id][send.id] == 2
+
     e =
       Map.merge(env(), %{by_id: by_id, by_key: Map.new(methods, &{&1.key, &1}), effects: effects})
 

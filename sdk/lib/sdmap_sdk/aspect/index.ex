@@ -371,7 +371,9 @@ defmodule SdmapSdk.Aspect.Index do
   Whether a call passes an `intercepts` link: a call from code of the
   class `caller_class` to a method of the class `callee_class`. A call
   within one class does not pass a proxy (`mechanism: proxy`); `nil`
-  stands for an unknown class, such as a call from outside the map.
+  stands for an unknown class, such as a call from outside the map. This is
+  what the classes tell; where the map shows the object of the call, that
+  decides (see "Calls that pass a proxy" in the specification).
   """
   @spec passes?(Link.t(), String.t() | nil, String.t() | nil) :: boolean()
   def passes?(%Link{attributes: %{"mechanism" => "proxy"}}, class, class) when class != nil,

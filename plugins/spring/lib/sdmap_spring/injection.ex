@@ -123,7 +123,7 @@ defmodule SdmapSpring.Injection do
     for {class, points, others} <- injected,
         {type, points} <- injected(index, class, points, others),
         target = java.types[type],
-        target != nil and target.id != class.id,
+        target != nil and (target.id != class.id or points != []),
         attributes = if(points == [], do: %{}, else: %{"points" => points}),
         do: Link.new("injects", class.id, target.id, attributes)
   end

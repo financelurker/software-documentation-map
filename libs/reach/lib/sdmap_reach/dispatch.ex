@@ -970,6 +970,7 @@ defmodule SdmapReach.Dispatch do
     end
   end
 
+  @doc false
   # The object of a call as a value, with the method in whose flow the
   # value lies: the call's `on`. Two objects come from elsewhere. A
   # reference to a method of the object that a call hands on (`Port::run`,
@@ -977,7 +978,8 @@ defmodule SdmapReach.Dispatch do
   # reference is made on. In the body of a lambda, a parameter is a value
   # that the lambda captures, or else what the call that gets the lambda
   # gives it, in the method that creates the lambda.
-  defp object(index, node, caller) do
+  @spec object(t(), map(), Element.t()) :: {Element.t(), map() | nil}
+  def object(index, node, caller) do
     nodes = flow_nodes(caller.attributes)
 
     case {node, index.created[caller.key]} do
@@ -1340,12 +1342,15 @@ defmodule SdmapReach.Dispatch do
     ancestors(index, rest ++ ups, Enum.into(ups, seen), depth + 1)
   end
 
+  @doc false
   # The beans at an injection point of the object's class, or of the
   # classes below it that have the point: their keys, `:unknown` where
   # the point does not name them, `:none` without a point.
-  defp point(_index, nil, _ref), do: :none
+  @spec point(t(), String.t() | nil, {String.t(), String.t()}) ::
+          [String.t()] | :unknown | :none
+  def point(_index, nil, _ref), do: :none
 
-  defp point(index, class, {kind, name}) do
+  def point(index, class, {kind, name}) do
     own = fn key ->
       case index.classes[key] do
         %Element{id: id} -> Map.fetch(index.points, {id, kind, name})
@@ -1500,7 +1505,10 @@ defmodule SdmapReach.Dispatch do
 
   # ---- Methods ----
 
-  defp owner_key(index, %Element{parent: parent, key: key}) do
+  @doc false
+  # The key of the class of a method.
+  @spec owner_key(t(), Element.t()) :: String.t()
+  def owner_key(index, %Element{parent: parent, key: key}) do
     case index.by_id[parent] do
       %Element{type: "unit", key: class} -> class
       _ -> key |> String.split("#", parts: 2) |> hd()

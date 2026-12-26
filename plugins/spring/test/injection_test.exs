@@ -78,6 +78,13 @@ defmodule SdmapSpring.InjectionTest do
     assert points[{"MapperDecorator", "Mapper"}] == %{"delegate" => ["MapperImpl_"]}
   end
 
+  test "a bean that is injected into itself has a link to its class" do
+    own = &field(&1, "memory", fn f -> Map.put(f, "type", @package <> "Client") end)
+
+    refute is_map_key(points(), {"Client", "Client"})
+    assert points(change("Client", own))[{"Client", "Client"}] == %{"memory" => ["Client"]}
+  end
+
   test "the beans of the other jar sources arrive at the points of a class" do
     input = modules()
     {:ok, c} = Analyzer.analyze(input)

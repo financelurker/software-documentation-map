@@ -14,10 +14,10 @@ defmodule SdmapReach.CallTargets do
   the elements back.
   """
 
-  alias SdmapReach.Dispatch
+  alias SdmapReach.{Dispatch, Passing}
   alias SdmapSdk.{Element, Link}
 
-  @enforce_keys [:index, :calls, :methods, :certain, :variants]
+  @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
   defstruct @enforce_keys
 
   # `calls` has the number of what each call reaches in `methods`.
@@ -26,7 +26,8 @@ defmodule SdmapReach.CallTargets do
             calls: %{{String.t(), String.t()} => non_neg_integer()},
             methods: %{non_neg_integer() => [String.t()]},
             certain: %{{String.t(), String.t()} => [String.t()]},
-            variants: %{String.t() => [String.t()]}
+            variants: %{String.t() => [String.t()]},
+            passing: Passing.t()
           }
 
   @doc "What the dispatched calls of the whole map with these elements and links run."
@@ -43,7 +44,8 @@ defmodule SdmapReach.CallTargets do
       methods: Map.new(methods, fn {ids, n} -> {n, ids} end),
       certain: Dispatch.certain(index, links),
       variants:
-        Map.new(Dispatch.variants(index), fn {id, classes} -> {id, Enum.map(classes, & &1.id)} end)
+        Map.new(Dispatch.variants(index), fn {id, classes} -> {id, Enum.map(classes, & &1.id)} end),
+      passing: Passing.find(index)
     }
   end
 
@@ -93,4 +95,14 @@ defmodule SdmapReach.CallTargets do
   @spec variants(t(), %{String.t() => Element.t()}) :: %{String.t() => [Element.t()]}
   def variants(%__MODULE__{variants: variants}, by_id),
     do: Map.new(variants, fn {id, classes} -> {id, Enum.map(classes, &by_id[&1])} end)
+
+  @doc "The object that a method calls another on, as `SdmapReach.Passing.lookup/2` gives it."
+  @spec object(t(), %{String.t() => Element.t()}) ::
+          (String.t(), String.t() -> Passing.object() | nil)
+  def object(%__MODULE__{passing: passing} = targets, by_id),
+    do: Passing.lookup(passing, implementations(targets, by_id))
+
+  @doc "On which objects calls are made, as `SdmapReach.Passing.find/1` has them."
+  @spec passing(t()) :: Passing.t()
+  def passing(%__MODULE__{passing: passing}), do: passing
 end

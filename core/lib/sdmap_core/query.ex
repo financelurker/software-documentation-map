@@ -343,7 +343,7 @@ defmodule SdmapCore.Query do
                 out: fn element, home ->
                   element
                   |> next(home, index)
-                  |> Aspects.out_of(element, Index.aspect_access(index), &scoped(&1, index))
+                  |> Aspects.out_of(element, aspect_access(index), &scoped(&1, index))
                 end,
                 behind: &behind(&1, &2, &3, &4, index),
                 ends?: &Reach.ends?(&1, reach(index))
@@ -395,7 +395,7 @@ defmodule SdmapCore.Query do
   defp steps(element, home, index, reads) do
     element
     |> next(home, index)
-    |> Aspects.woven(element, Index.aspect_access(index), &scoped(&1, index), reads)
+    |> Aspects.woven(element, aspect_access(index), &scoped(&1, index), reads)
   end
 
   # The steps of code along `reads` and `writes` links with `entities`.
@@ -876,8 +876,11 @@ defmodule SdmapCore.Query do
           &Index.memo(index, {:aspects, &1}, fn -> SdmapSdk.Aspect.Index.resolve(access, &1) end),
         else: fn _id -> [] end
 
-    Map.put(access, :resolve, resolve)
+    Map.put(aspect_access(index), :resolve, resolve)
   end
+
+  defp aspect_access(index),
+    do: index |> Index.aspect_access() |> Map.put(:object, &Index.object(index, &1, &2))
 
   # The ids of the methods that call a method, directly or by dispatch
   # (through a `calls` link with `dispatch: true` to a method it overrides

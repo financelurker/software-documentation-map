@@ -175,7 +175,7 @@ defmodule SdmapWebmap.Uml do
     lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, implementations, reached)
     variants = CallTargets.variants(targets, by_id)
 
-    aspects = Activity.Aspects.index(full_links, by_id)
+    aspects = Activity.Aspects.index(full_links, by_id, CallTargets.object(targets, by_id))
     proceeds = SdmapUml.Sequence.proceeds(elements, full_links)
 
     {calls, calls_on} =
@@ -1520,11 +1520,8 @@ defmodule SdmapWebmap.Uml do
   defp with_signature(json, _element, _structures), do: json
 
   # What a call runs, if something intercepts it (see `Activity.effects/6`).
-  defp intercepted(from, to, ctx) do
-    {caller, callee} = {parent(from, ctx), parent(to, ctx)}
-    running = Activity.Aspects.running(ctx.aspects, to, callee, caller)
-    running && {running, caller == callee}
-  end
+  defp intercepted(from, to, ctx),
+    do: Activity.Aspects.running(ctx.aspects, to, parent(to, ctx), ctx.by_id[from])
 
   # A method that something intercepts, or that calls methods that
   # something intercepts, holds the frames of its sequence diagram (see
@@ -1552,7 +1549,7 @@ defmodule SdmapWebmap.Uml do
     framed =
       for {n, callee} <- Enum.sort(called),
           {[_ | _] = frames, runs} <- [
-            Activity.Aspects.call(index, callee, parent(callee, ctx), e.parent, write)
+            Activity.Aspects.call(index, callee, parent(callee, ctx), e, write)
           ],
           do: if(runs == :always, do: [n, frames], else: [n, frames, SdmapUml.Aspects.mark(runs)])
 

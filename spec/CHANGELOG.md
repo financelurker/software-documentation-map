@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `objects` also names what a `create` node of a container holds, and
   what the results of tasks, queues and atomic references hold, also where
   methods of the map pass the container on. The schemas do not change.
+- "Calls that pass a proxy": the object that a call is made on decides
+  whether it passes a proxy, no longer the class of the caller. The schemas
+  do not change.
 - "Lambdas" says that there is no `calls` link to the code of a lambda that
   nothing can run. "Narrowing a dispatched
   call" names fields that the code sets from themselves. The schemas do not

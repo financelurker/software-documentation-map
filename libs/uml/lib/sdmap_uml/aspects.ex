@@ -94,23 +94,24 @@ defmodule SdmapUml.Aspects do
   defp proceeds(%{"proceeds" => "possible"}), do: ["may not proceed"]
   defp proceeds(_attributes), do: []
 
+  @doc "The entry as one that may run or not."
+  @spec possible(entry()) :: entry()
+  def possible(%{link: link} = entry) do
+    link = %{link | attributes: Map.put(link.attributes, "heuristic", true)}
+    marked(%{entry | link: link}, :possible)
+  end
+
   # An entry behind the others of its place. Code that runs only on a
   # failure says so with its phase.
   defp behind(entry, runs) do
     failing? = runs == :possible and phase(entry.link.attributes) == "after_throwing"
 
-    if runs == entry.runs or failing?,
-      do: entry,
-      else: %{
-        entry
-        | runs: runs,
-          json:
-            List.update_at(
-              entry.json,
-              0,
-              &(String.replace_suffix(&1, mark(entry.runs), "") <> mark(runs))
-            )
-      }
+    if runs == entry.runs or failing?, do: entry, else: marked(entry, runs)
+  end
+
+  defp marked(entry, runs) do
+    label = &(String.replace_suffix(&1, mark(entry.runs), "") <> mark(runs))
+    %{entry | runs: runs, json: List.update_at(entry.json, 0, label)}
   end
 
   @doc "Whether an element is an interceptor that a framework provides."

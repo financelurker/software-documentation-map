@@ -490,9 +490,9 @@ defmodule SdmapWebmap.Activity do
   of a method of that application leaves them out.
 
   Where something intercepts a call, as `intercepted` tells by the ids of
-  the calling and the called method (`SdmapWebmap.Activity.Aspects.running/4`
-  and whether both are of one class), the effects of the call are those of
-  what it runs, under the key `{called method, one class?}`.
+  the calling and the called method (`SdmapWebmap.Activity.Aspects.running/4`),
+  the effects of the call are those of what it runs, under the key
+  `{called method, what it runs}`.
 
   Code that goes on to what it intercepts, as `proceeds` tells
   (`SdmapUml.Sequence.proceeds/2`), has its effects also apart: under
@@ -504,7 +504,7 @@ defmodule SdmapWebmap.Activity do
           %{String.t() => SdmapSdk.Element.t()},
           %{String.t() => [SdmapSdk.Element.t()]},
           %{{String.t(), String.t()} => [String.t()]},
-          (String.t(), String.t() -> {[String.t()], boolean()} | nil),
+          (String.t(), String.t() -> [String.t()] | nil),
           SdmapUml.Sequence.proceeds()
         ) :: effects()
   def effects(
@@ -574,7 +574,9 @@ defmodule SdmapWebmap.Activity do
           |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
 
         kept = Enum.group_by(callbacks, &elem(&1, 0), &elem(&1, 1))
-        serving = SdmapReach.Entries.by_method(links, by_id, implementations)
+
+        serving =
+          links |> SdmapReach.Entries.by_method(by_id, implementations) |> by_way_of(edges)
 
         entered =
           for {method, graph} <- SdmapReach.Entries.behind(serving, succ, kept), into: %{} do
@@ -607,9 +609,23 @@ defmodule SdmapWebmap.Activity do
     }
   end
 
+  # The calls of the entries (`SdmapReach.Entries.by_method/3`), also by
+  # way of the nodes that stand for calls that something intercepts.
+  defp by_way_of(serving, edges) do
+    nodes =
+      for {_from, {id, running} = node} when is_list(running) <- edges, uniq: true, do: {id, node}
+
+    nodes = Enum.group_by(nodes, &elem(&1, 0), &elem(&1, 1))
+    with_nodes = fn ids -> ids ++ Enum.flat_map(ids, &Map.get(nodes, &1, [])) end
+
+    Map.new(serving, fn {method, calls} ->
+      {method, Map.new(calls, fn {from, ids} -> {from, with_nodes.(ids)} end)}
+    end)
+  end
+
   # What a call that something intercepts does directly is what the called
   # method does.
-  defp direct_of(direct, {id, same?}) when is_boolean(same?), do: Map.get(direct, id, 0)
+  defp direct_of(direct, {id, running}) when is_list(running), do: Map.get(direct, id, 0)
   defp direct_of(direct, id), do: Map.get(direct, id, 0)
 
   # On which sides of the place where a method goes on to what it
@@ -726,14 +742,10 @@ defmodule SdmapWebmap.Activity do
       for {from, to} <- calls,
           do: {from, to, if(is_binary(to), do: intercepted.(caller(from), to))}
 
-    running = for {_from, to, {running, same?}} <- passing, into: %{}, do: {{to, same?}, running}
+    running = for {_from, to, [_ | _] = ids} <- passing, uniq: true, do: {to, ids}
 
-    for {from, to, by} <- passing do
-      case by do
-        nil -> {from, to}
-        {_running, same?} -> {from, {to, same?}}
-      end
-    end ++ for({call, ids} <- Enum.sort(running), id <- ids, do: {call, id})
+    for({from, to, ids} <- passing, do: {from, if(ids in [nil, []], do: to, else: {to, ids})}) ++
+      for({_to, ids} = call <- Enum.sort(running), id <- ids, do: {call, id})
   end
 
   defp caller({_side, id}), do: id
@@ -1002,9 +1014,10 @@ defmodule SdmapWebmap.Activity do
   # The key of a method's effects where the method whose activity is built
   # calls it (see `effects/6`).
   defp called_id(%{id: id, parent: class}, %{aspects: %{} = index, caller: caller}) do
-    if caller.id != id and Aspects.running(index, id, class, caller.parent),
-      do: {id, class == caller.parent},
-      else: id
+    case caller.id != id && Aspects.running(index, id, class, caller) do
+      [_ | _] = running -> {id, running}
+      _ -> id
+    end
   end
 
   defp called_id(%{id: id}, _env), do: id
@@ -1322,7 +1335,7 @@ defmodule SdmapWebmap.Activity do
         kind == "action" and is_integer(target) and not MapSet.member?(requests, i),
         callee = env.ids[target],
         callee != nil do
-      {frames, runs} = Aspects.call(index, callee, parent_of(callee, env), method.parent, & &1)
+      {frames, runs} = Aspects.call(index, callee, parent_of(callee, env), method, & &1)
       {i, frames, runs}
     end
   end
