@@ -112,8 +112,12 @@ its tables with their columns, types and primary keys.
   the call; in a sequence diagram, round the whole flow and round the
   `ref` frame of the call. A call within the same class is not framed by
   an interceptor attached through a proxy, since it does not pass it.
-  The effects of a framed call include those of the application's code in
-  its frames. A sequence diagram shows the calls of that code in its
+  In an activity, a frame whose code has effects holds a step for them
+  before the call (`before proceed()`), after it (`after proceed()`), or
+  both, with the tables, calls and messages of that part beside it; the
+  call shows what the method does itself. A step opens the activity of
+  the code. A call folded into an internal step has no frames, and its
+  effects include those of the code. A sequence diagram shows the calls of that code in its
   frame, before and after the call it intercepts, as `ref` frames of their
   own, and in the sequence of advice itself the methods that run where it
   goes on. In the activity of advice, the call that goes on to what it

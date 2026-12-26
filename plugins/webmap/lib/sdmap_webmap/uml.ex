@@ -176,6 +176,7 @@ defmodule SdmapWebmap.Uml do
     variants = CallTargets.variants(targets, by_id)
 
     aspects = Activity.Aspects.index(full_links, by_id)
+    proceeds = SdmapUml.Sequence.proceeds(elements, full_links)
 
     {calls, calls_on} =
       calls(
@@ -186,7 +187,7 @@ defmodule SdmapWebmap.Uml do
         {SdmapUml.Sequence.dispatches(full_elements, full_links, targets), dispatch, variants},
         builders,
         requests,
-        aspects.intercepted
+        {aspects.intercepted, proceeds}
       )
 
     step.(4)
@@ -216,6 +217,7 @@ defmodule SdmapWebmap.Uml do
       builders: builders,
       structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end),
       aspects: aspects,
+      proceeds: proceeds,
       beans: beans,
       intercepting: intercepting(full_links, by_id, numbers, beans, calls),
       requests: requests
@@ -711,7 +713,8 @@ defmodule SdmapWebmap.Uml do
           ctx.by_id,
           implementations,
           ctx.reached,
-          &intercepted(&1, &2, ctx)
+          &intercepted(&1, &2, ctx),
+          ctx.proceeds
         ),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
@@ -1026,9 +1029,9 @@ defmodule SdmapWebmap.Uml do
   # has ["proceed", [the first of the methods that run there, each as a
   # call], how many there are]. What it calls before and behind that is
   # there twice.
-  defp calls(links, by_id, numbers, beans, dispatching, builders, requests, intercepted) do
+  defp calls(links, by_id, numbers, beans, dispatching, builders, requests, round) do
     {dispatches, dispatch, variants} = dispatching
-    proceeds = SdmapUml.Sequence.proceeds(Map.values(by_id), links)
+    {intercepted, proceeds} = round
 
     ordered =
       for {id, calls} <- with_proceeding(SdmapUml.Sequence.calls(links), proceeds),
@@ -1516,7 +1519,7 @@ defmodule SdmapWebmap.Uml do
 
   defp with_signature(json, _element, _structures), do: json
 
-  # What a call runs, if something intercepts it (see `Activity.effects/5`).
+  # What a call runs, if something intercepts it (see `Activity.effects/6`).
   defp intercepted(from, to, ctx) do
     {caller, callee} = {parent(from, ctx), parent(to, ctx)}
     running = Activity.Aspects.running(ctx.aspects, to, callee, caller)

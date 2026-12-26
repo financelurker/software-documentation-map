@@ -2578,9 +2578,11 @@
   // the middle. A branch: its condition, the body below it, and the way
   // past the body on its left, both joining below the body in the
   // middle. Groups inside a body are laid out with it. Any other loop
-  // goes round the right of the whole (see activityLayoutCore).
+  // goes round the right of the whole (see activityLayoutCore). A call
+  // whose frames hold steps is drawn with them as a whole too (see
+  // framedCall).
   function activityLayout(a) {
-    var groups = activityGroups(a);
+    var groups = activityGroups(a).concat(framedCalls(a));
     if (!groups.length) return activityLayoutCore(a);
     var n = a.nodes.length, owner = new Int32Array(n).fill(-1), reduced = [], index = [];
     groups.forEach(function (g, q) { owner[g.head] = q; g.body.concat(has(g.join) ? [g.join] : []).forEach(function (v) { owner[v] = q; }); });
@@ -2598,7 +2600,7 @@
     a.edges.forEach(function (e) {
       var o = owner[e[0]];
       if (o >= 0 && owner[e[1]] === o) return;
-      var t = [at(e[0]), at(e[1]), o >= 0 ? null : e[2]], key = t.join(",");
+      var t = [at(e[0]), at(e[1]), o >= 0 && !groups[o].frames ? null : e[2]], key = t.join(",");
       if (o >= 0 && seen[key]) return;
       seen[key] = true;
       edges.push(t);
@@ -2610,13 +2612,13 @@
     });
     var aspects = a.aspects ? {
       own: a.aspects.own,
-      nodes: a.aspects.nodes.map(function (t) { return [at(t[0])].concat(t.slice(1)); }),
+      nodes: a.aspects.nodes.filter(function (t) { return owner[t[0]] < 0; }).map(function (t) { return [at(t[0])].concat(t.slice(1)); }),
       effects: (a.aspects.effects || []).map(function (t) { return t[0] < 0 ? t : [at(t[0])].concat(t.slice(1)); })
     } : a.aspects;
     var b = {};
     Object.keys(a).forEach(function (k) { b[k] = a[k]; });
     b.nodes = reduced; b.edges = edges; b.regions = regions; b.aspects = aspects;
-    var lay = activityLayoutCore(b), nodes = [], more = [], objects = [];
+    var lay = activityLayoutCore(b), nodes = [], more = [], objects = [], frames = [];
     lay.nodes.forEach(function (nn, r) {
       var nd = reduced[r];
       if (nd[0] !== "group") { nodes[orig[r]] = nn; return; }
@@ -2640,8 +2642,10 @@
         c.x = ox + o.x; c.y = oy + o.y;
         objects.push(c);
       });
+      (geo.frames || []).forEach(function (f) { frames.push({ a: f.a, box: move(f.box).concat(f.box.slice(2)) }); });
     });
     lay.nodes = nodes;
+    if (frames.length) lay.frames = frames;
     lay.edges = lay.edges.map(function (e) { e.to = orig[e.to]; return e; }).concat(more);
     lay.objects = lay.objects.map(function (o) { o.node = orig[o.node]; return o; }).concat(objects);
     return lay;
@@ -2722,10 +2726,87 @@
     });
   }
 
+  // The steps of a frame before (3) or after (4) what it frames: numbers
+  // of nodes. The frame of callbacks has text there.
+  function ringSteps(t, i) { return !callbacksRing(t) && t[i] || []; }
+
+  // The calls whose frames hold steps, as groups: [{head, body, frames}].
+  function framedCalls(a) {
+    return (a.aspects ? a.aspects.nodes : []).map(function (t) {
+      var body = [];
+      t[1].forEach(function (f) { body = body.concat(ringSteps(f, 3), ringSteps(f, 4)); });
+      return { head: t[0], body: body, frames: t[1] };
+    }).filter(function (g) { return g.body.length; });
+  }
+
+  // Such a call as one node of the layout, with its geometry as groupNode
+  // gives it, and its frames: in each frame, from the top, its steps
+  // before the call, what it frames, and its steps after it. What stands
+  // beside a step or the call stands outside all frames, on its height.
+  function framedCall(a, g) {
+    var lh = metrics.line_height, cw = metrics.char_width, p = metrics.padding, away = 3 * cw;
+    var geo = { nodes: {}, edges: [], objects: [], frames: [] }, rows = [];
+    // A block has a size, the room it needs above and below it for what
+    // stands beside it, and what puts it at a height.
+    var node = function (v) {
+      var s = nodeSize(a.nodes[v]), sd = sides(a.nodes[v], effectRings(a, v)), tall = 0;
+      [sd.ins, sd.outs].forEach(function (list) {
+        list.high = list.reduce(function (h, t, q) { return h + sideSize(t)[1] + (q ? p : 0); }, 0);
+        tall = Math.max(tall, list.high);
+      });
+      var over = Math.max(0, (tall - s[1]) / 2);
+      return { w: s[0], h: s[1], up: over, down: over, v: v, put: function (y) {
+        geo.nodes[v] = { x: 0, y: y + s[1] / 2, w: s[0], h: s[1] };
+        rows.push([v, y + s[1] / 2, sd]);
+      } };
+    };
+    var frame = function (t, list) {
+      var room = ringRoom(t), w = Math.min(2 * ACTIVITY_COLS, ringCols(t)) * cw + 2 * p, y = room.top;
+      var last = list[list.length - 1];
+      list.forEach(function (b, i) {
+        if (i) y += Math.max(2.5 * lh, list[i - 1].down + p + b.up);
+        b.y = y;
+        y += b.h;
+        w = Math.max(w, b.w + 2 * room.side);
+      });
+      var h = y + room.bottom;
+      return { w: w, h: h, up: Math.max(0, list[0].up - room.top), down: Math.max(0, last.down - room.bottom), v: g.head, put: function (y0) {
+        geo.frames.push({ a: t, box: [-w / 2, y0, w, h] });
+        list.forEach(function (b, i) {
+          if (i) geo.edges.push({ pts: [[0, y0 + list[i - 1].y + list[i - 1].h], [0, y0 + b.y]], guard: null, to: b.v });
+          b.put(y0 + b.y);
+        });
+      } };
+    };
+    var whole = g.frames.reduceRight(function (inner, t) {
+      return frame(t, ringSteps(t, 3).map(node).concat([inner], ringSteps(t, 4).map(node)));
+    }, node(g.head));
+    whole.put(0);
+    var half = whole.w / 2, wide = [0, 0];
+    rows.forEach(function (row) {
+      geo.nodes[row[0]].reach = half;
+      [row[2].ins, row[2].outs].forEach(function (list, right) {
+        var y = row[1] - list.high / 2;
+        list.forEach(function (t) {
+          var o = sideSize(t);
+          geo.objects.push({ x: right ? half + away : -half - away - o[0], y: y, w: o[0], h: o[1], text: t, node: row[0], input: !right });
+          y += o[1] + p;
+          wide[right] = Math.max(wide[right], away + o[0]);
+        });
+      });
+    });
+    var nd = ["group", a.nodes[g.head][1], null, null, [], [], null];
+    nd.__group = geo;
+    nd.__size = [whole.w, whole.h];
+    nd.__room = { L: half + wide[0], R: half + wide[1], H: whole.h + 2 * Math.max(whole.up, whole.down) };
+    return nd;
+  }
+
   // A group as one node of the layout ("group"), with the geometry of its
   // head and body: nodes, edges and objects relative to the middle of the
   // node's top, where the head is.
   function groupNode(a, g) {
+    if (g.frames) return framedCall(a, g);
     var lh = metrics.line_height, cw = metrics.char_width, clear = 2 * lh;
     var hs = nodeSize(a.nodes[g.head]), hw = hs[0], hh = hs[1];
     var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh), geo = b.geo;
@@ -2948,11 +3029,12 @@
       };
       var sd = sides(nd, effectRings(a, ni)), ins = stack(sd.ins), outs = stack(sd.outs);
       var cond = nd[0] === "decision" ? Math.min(ACTIVITY_COLS, (nd[2] || "computed").length + 2) * cw + p : 0;
+      var own = nd.__room;
       return {
         w: s[0], h: s[1],
-        L: s[0] / 2 + (sd.ins.length ? ins[0] + OBJ_GAP : 0),
-        R: s[0] / 2 + Math.max(cond, sd.outs.length ? outs[0] + OBJ_GAP : 0),
-        H: Math.max(s[1], ins[1], outs[1]),
+        L: own ? own.L : s[0] / 2 + (sd.ins.length ? ins[0] + OBJ_GAP : 0),
+        R: own ? own.R : s[0] / 2 + Math.max(cond, sd.outs.length ? outs[0] + OBJ_GAP : 0),
+        H: own ? own.H : Math.max(s[1], ins[1], outs[1]),
         sides: sd,
         rings: ringsOf[ni] || [],
         inner: inner
@@ -3513,6 +3595,13 @@
       }
       flowNodes += 3 + r.boxes.length;
     });
+    // The frames that hold steps beside the call they are round.
+    (lay.frames || []).forEach(function (r) {
+      var b = r.box;
+      if (flowNodes >= FLOW_MAX_NODES || !visible(b[0], b[1], b[2], b[3]) || around(b[0], b[1], b[2], b[3])) return;
+      flowNodes++;
+      drawRings([r], g, showText, null);
+    });
     lay.edges.forEach(function (e) {
       if (flowNodes >= FLOW_MAX_NODES) return;
       var x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
@@ -3547,7 +3636,8 @@
       flowNodes += 3;
       var nn = lay.nodes[o.node], ef = o.text.effect, io = effectInner(o);
       var cy = io.y + (ef ? 0.95 * metrics.line_height : o.h / 2);
-      var line = o.input ? [o.x + o.w, cy, nn.x - nn.w / 2, cy] : [nn.x + nn.w / 2, cy, o.x, cy];
+      var half = nn.reach || nn.w / 2;
+      var line = o.input ? [o.x + o.w, cy, nn.x - half, cy] : [nn.x + half, cy, o.x, cy];
       if (ef) {
         D.poly("line", g, [line[0], line[1], line[2], line[3]], { "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" });
         drawEffectRings(o, g, showText);

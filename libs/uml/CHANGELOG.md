@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapUml.Mermaid.escape_wrapped/1` for the labels of frames, which
   Mermaid wraps. `SdmapUml.Sequence.dispatches/4` for a part of a map.
 
+- `SdmapUml.Sequence.sides/2` says whether a method follows a link before or
+  after it goes on to what it intercepts, or both.
+
 ### Changed
 
 - A call that an aspect makes both before and after it goes on to the call

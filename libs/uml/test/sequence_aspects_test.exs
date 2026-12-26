@@ -386,6 +386,9 @@ defmodule SdmapUml.SequenceAspectsTest do
              [a.id, b.id, :proceed, c.id, {:again, a.id}]
 
     assert Sequence.with_proceed(calls, nil) == calls
+
+    sides = for l <- links, do: Sequence.sides(proceeds[round.id], l)
+    assert sides == [[:ahead, :behind], [:ahead], [:behind]]
   end
 
   test "without aspects there are no frames" do
