@@ -132,6 +132,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A bean that is injected into itself (`@Lazy Service self`) has an `injects`
+  link to its own class, so that calls on it are known to pass its proxy.
 - `@Around` advice says where it calls `proceed()` (step `proceed`), also in
   a lambda or a method that it hands the join point to.
 

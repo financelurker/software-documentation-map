@@ -196,8 +196,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   labelled with what runs, its phase and its settings. In an activity
   they go round the whole activity of a method they intercept (or of the
   entry it serves) and round each call of it; in a sequence diagram
-  round the whole flow and round the `ref` frame of the call. A call
-  within the same class skips interceptors attached through a proxy.
+  round the whole flow and round the `ref` frame of the call.
   Maps without `intercepts` links are written as before.
 - Zooming into a table (in an activity or any diagram that shows
   tables) shows its data model: the tables it reaches through foreign
@@ -233,6 +232,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Activities and sequences: a call passes a proxy if it is made on an
+  injected object, also in the same class (`self.save()`), and not on
+  `this` or on an object made with `new`, also where a super class or an
+  inner class makes the call. Code that some calls pass and others do
+  not is marked as possible.
+- The activity of an entry shows the effects behind a method that several
+  entries share, also where an aspect intercepts what that method calls.
 - An activity shows a lambda where the method calls it, not where the code
   makes it, and one that nothing in the method is known to run as
   "(possible)". The operators of a stream stand where the stream is read.

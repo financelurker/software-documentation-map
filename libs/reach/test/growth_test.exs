@@ -5,7 +5,7 @@ defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.Dispatch
+  alias SdmapReach.{Dispatch, Passing}
   alias SdmapSdk.{Element, Link}
 
   test "the targets of n callers of an interface with n implementations grow with n" do
@@ -16,23 +16,28 @@ defmodule SdmapReach.GrowthTest do
     assert growth(&super_class/1) < 2.5
   end
 
-  # How many times as many function calls 200 classes take as 100.
-  defp growth(map), do: count(map.(200)) / count(map.(100))
+  test "the objects of n calls on what n callers hand over grow with n" do
+    assert growth(&handed/1, Passing, &Passing.find/1) < 2.5
+  end
 
-  defp count({elements, links}) do
+  # How many times as many function calls 200 classes take as 100.
+  defp growth(map, module \\ Dispatch, find \\ nil),
+    do: count(map.(200), module, find) / count(map.(100), module, find)
+
+  defp count({elements, links}, module, find) do
     # Only the functions of a loaded module are counted.
-    Code.ensure_loaded!(Dispatch)
-    functions = {Dispatch, :_, :_}
+    Code.ensure_loaded!(module)
+    functions = {module, :_, :_}
     :erlang.trace_pattern(functions, true, [:call_count])
 
     try do
       index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
-      reached = Dispatch.reached(index, elements)
+      reached = if find, do: find.(index), else: Dispatch.reached(index, elements)
       assert map_size(reached) > 0
       _ = Dispatch.variants(index)
 
-      Enum.sum_by(Dispatch.module_info(:functions), fn {name, arity} ->
-        {:call_count, n} = :erlang.trace_info({Dispatch, name, arity}, :call_count)
+      Enum.sum_by(module.module_info(:functions), fn {name, arity} ->
+        {:call_count, n} = :erlang.trace_info({module, name, arity}, :call_count)
         n
       end)
     after
@@ -76,6 +81,37 @@ defmodule SdmapReach.GrowthTest do
 
     links = for {_, m} <- below, do: Link.new("overrides", m.id, step.id)
     {[base, step, go | pairs(below)], links}
+  end
+
+  # Base.go() calls step() on its object and on what a private method gets,
+  # which n methods call with `this`; that one makes n calls on it.
+  defp handed(n) do
+    base = class("x.Base")
+    step = method(base, "step", %{"access" => ["public"]})
+    on = %{"kind" => "call", "method" => step.key, "on" => %{"parameter" => 0}}
+
+    nodes = [%{"kind" => "initial"} | List.duplicate(on, n)]
+
+    all =
+      Element.new("function", "s", "x.Base#all(Lx/Base;)V",
+        name: "all(Base)",
+        parent: base.id,
+        attributes: %{"access" => ["private"], "control_flow" => %{"nodes" => nodes}}
+      )
+
+    callers =
+      for i <- 1..n,
+          do: method(base, "go#{i}", calls(all, %{"from" => [%{"this" => true}]}))
+
+    sub = class("x.Sub", %{"super" => "x.Base"})
+    own = method(sub, "step")
+
+    links = [
+      Link.new("overrides", own.id, step.id)
+      | for(m <- callers, do: Link.new("calls", m.id, all.id))
+    ]
+
+    {[base, sub, step, own, all | callers], links}
   end
 
   defp pairs(list), do: Enum.flat_map(list, &Tuple.to_list/1)

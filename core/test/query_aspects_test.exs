@@ -5,7 +5,7 @@ defmodule SdmapCore.QueryAspectsTest do
   use ExUnit.Case, async: true
 
   alias SdmapCore.Query
-  alias SdmapCore.Query.Index
+  alias SdmapCore.Query.{Dispatched, Index}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSpec.Contract
 
@@ -136,6 +136,38 @@ defmodule SdmapCore.QueryAspectsTest do
              {2, "intercepts", "audit()"},
              {3, "writes", "audit_log"}
            ]
+  end
+
+  test "a call passes a proxy if its object is one that was injected" do
+    m = map()
+    call = &%{"kind" => "call", "method" => m.check.key, "on" => &1}
+    self = %{"field" => "self", "of" => %{"this" => true}}
+
+    injects =
+      Link.new("injects", m.service.id, m.service.id, %{
+        "points" => [%{"field" => "self", "beans" => [m.service.key]}]
+      })
+
+    # What the answers say of the audit where place calls check on these.
+    audited = fn objects ->
+      flow = %{"nodes" => [%{"kind" => "initial"} | Enum.map(objects, call)]}
+      place = put_in(m.place.attributes["control_flow"], flow).place
+      elements = for e <- m.elements, do: if(e.id == place.id, do: place, else: e)
+      links = [injects | m.links]
+      links = Dispatched.mark(links, SdmapReach.CallTargets.find(elements, links))
+      m = %{m | elements: elements, links: links}
+
+      {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", []))
+      {:ok, _} = both(m, &Query.impact(&1, &2, "POST /orders", []))
+
+      for %{element: %{name: "audit()"}} = s <- page.items,
+          do: {s.depth, Map.get(s.link.attributes, "heuristic", false)}
+    end
+
+    # The audit round place itself is always there, at depth 2.
+    assert audited.([%{"this" => true}]) == [{2, false}]
+    assert audited.([self]) == [{3, false}, {2, false}]
+    assert audited.([self, %{"this" => true}]) == [{3, true}, {2, false}]
   end
 
   test "code that runs after a place comes behind what the place does" do

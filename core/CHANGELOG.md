@@ -148,6 +148,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose own process crashes, such as one that reads classes in parallel,
   is reported as crashed and left out, as one that raises was before. It
   ended the whole run.
+- `query chain`, `impact` and `path`: a call passes a proxy if it is
+  made on an injected object, also in the same class (`self.save()`),
+  and not on `this` or on an object made with `new`, also where a super
+  class or an inner class makes the call. Code that some calls pass and
+  others do not is marked as possible.
 - `query chain` and `query impact` put the code of an advice that runs
   after the place it intercepts (`phase` `after`, `after_returning` or
   `after_throwing`) behind that place and what it does, as rule 7 of the

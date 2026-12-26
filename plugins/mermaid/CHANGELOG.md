@@ -77,6 +77,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sequence diagrams: a call passes a proxy if it is made on an injected
+  object, also in the same class (`self.save()`), and not on `this` or
+  on an object made with `new`, also where a super class or an inner
+  class makes the call. Code that some calls pass and others do not is
+  marked as possible.
 - The sequence diagrams show an event or a request of a method where its
   code has it, among the method's calls, not behind all of them in the
   order of the names.

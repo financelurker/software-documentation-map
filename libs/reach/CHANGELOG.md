@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Passing`: on which object each call is made, and so whether it
+  passes the code that a proxy puts round the called method.
+  `SdmapReach.CallTargets.object/2` has it for every reader of a map.
 - `SdmapReach.Order.behind/1`: what a method calls behind the last place
   where it goes on to what it intercepts.
 - `SdmapReach.Order.place/2` and `proceeds/1`: where a node runs, and where

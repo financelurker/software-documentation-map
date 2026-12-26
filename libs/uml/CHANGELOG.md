@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sequence diagrams: a call passes a proxy if it is made on an injected
+  object, also in the same class (`self.save()`), and not on `this` or
+  on an object made with `new`, also where a super class or an inner
+  class makes the call. Code that some calls pass and others do not is
+  marked as possible.
 - Mermaid shows no garbage such as `¶-ß` in the label of a narrow frame:
   brackets and `λ` stand there as they are.
 - Mermaid draws no part of a sequence over another where a call runs only a

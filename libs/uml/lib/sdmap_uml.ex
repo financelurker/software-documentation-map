@@ -80,7 +80,7 @@ defmodule SdmapUml do
     crossings = SdmapUml.Sequence.crossings(elements, links)
     dispatches = SdmapUml.Sequence.dispatches(elements, links, targets)
     builders = SdmapUml.Prepare.builders(elements)
-    aspects = SdmapUml.Sequence.aspects(elements, links)
+    aspects = SdmapUml.Sequence.aspects(elements, links, targets)
 
     for entry <- SdmapUml.Sequence.entry_points(elements, links) do
       %{
