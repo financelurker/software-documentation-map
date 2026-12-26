@@ -25,6 +25,19 @@ defmodule SdmapCore.Query.Aspects do
   @type step :: {Link.t(), Element.t(), boolean()}
 
   @typedoc """
+  A step with what runs where the code it leads to goes on to what it
+  intercepts: `inner`, or `:proceed` where a method that code calls does
+  so for it (see `out/3`).
+  """
+  @type tree :: {Link.t(), Element.t(), boolean(), [tree()] | :proceed}
+
+  @typedoc """
+  What a method does (see `out/3`): for each of its links the steps, and
+  `:proceed` where it goes on to what it intercepts.
+  """
+  @type out :: [{Link.t(), [tree()]} | :proceed]
+
+  @typedoc """
   How the index is read (`t:SdmapSdk.Aspect.Index.access/0`), with an
   optional `resolve` that stands for `SdmapSdk.Aspect.Index.resolve/2`,
   such as one that keeps what it resolved.
@@ -51,16 +64,10 @@ defmodule SdmapCore.Query.Aspects do
       for step <- unscoped(steps),
           do: {elem(step, 0), [step] |> around(from, access) |> lifecycle(access, scoped)}
 
-    # The steps carry most of the elements they lead to, so that their
-    # keys need no reading.
     keys = for {_link, %Element{id: id, key: key}, _dispatch} <- steps, into: %{}, do: {id, key}
 
-    key = fn id ->
-      with nil <- keys[id], %Element{key: key} <- access.element.(id), do: key
-    end
-
     (own ++ for([step | _] = read <- reads, do: {elem(step, 0), read}))
-    |> Flow.in_order(from.attributes["control_flow"], key)
+    |> Flow.in_order(from.attributes["control_flow"], &key(&1, keys, access))
     |> Enum.flat_map(&elem(&1, 1))
   end
 
@@ -80,17 +87,174 @@ defmodule SdmapCore.Query.Aspects do
   def around(steps, from, access) do
     Enum.flat_map(steps, fn {link, target, _} = step ->
       case interceptors(link, target, from, access) do
-        [] -> [step]
-        links -> framed(step, Resolver.runs(links), access)
+        [] ->
+          [step]
+
+        links ->
+          {first, place, later} = framed(step, links, access)
+          first ++ [place | later]
       end
     end)
   end
 
-  defp framed({link, target, dispatch}, {links, place}, access) do
+  # The code in front of a step, the step, and the code behind it.
+  defp framed({link, target, dispatch}, links, access) do
+    {links, place} = Resolver.runs(links)
     {first, later} = Enum.split_with(links, &before?(elem(&1, 0)))
 
-    interceptions(first, access) ++
-      [{marked(link, place), target, dispatch}] ++ interceptions(later, access)
+    {interceptions(first, access), {marked(link, place), target, dispatch},
+     interceptions(later, access)}
+  end
+
+  @doc """
+  The steps along one link from `from`, as `woven/5` puts them, but where
+  code that intercepts a step goes on to it (`goes_on?/1`), the step is
+  inside that of the code (`t:tree/0`), not behind it.
+  """
+  @spec nested([step()], Element.t(), access(), (String.t() -> [step()])) :: [tree()]
+  def nested(steps, from, access, scoped) do
+    Enum.flat_map(steps, fn {link, target, _} = step ->
+      wrapped(step, interceptors(link, target, from, access), access, scoped)
+    end)
+  end
+
+  @doc """
+  The method `target` as a step of its own, with the code that intercepts
+  it when it is called from outside, as in `nested/4`.
+  """
+  @spec entered(Element.t(), access()) :: [tree()]
+  def entered(target, access) do
+    link = %Link{type: "calls", from: target.id, to: target.id}
+
+    links =
+      if target.type == "function",
+        do: access |> resolve(target.id) |> Resolver.outside_in(),
+        else: []
+
+    {first, _place, later} = framed({link, target, false}, links, access)
+    enclosed([{link, target, false, []}], first, later)
+  end
+
+  defp wrapped(step, links, access, scoped) do
+    {first, place, later} = framed(step, links, access)
+    place = for {l, t, d} <- lifecycle([place], access, scoped), do: {l, t, d, []}
+    enclosed(place, first, later)
+  end
+
+  # A place inside the code in front of it that goes on to it.
+  defp enclosed(place, first, later) do
+    inside =
+      List.foldr(first, place, fn {l, code, d}, inner ->
+        if goes_on?(code), do: [{l, code, d, inner}], else: [{l, code, d, []} | inner]
+      end)
+
+    inside ++ for {l, code, d} <- later, do: {l, code, d, []}
+  end
+
+  @doc """
+  The `steps` that may run (`runs/1`): each with whether it is only
+  possible, by itself (`possible?` of its link, its element and what the
+  step says so far; `nil` leaves it out) or as its link says. What is
+  inside a step left out stays.
+  """
+  @spec likely([tree()], (Link.t(), Element.t(), boolean() -> boolean() | nil)) :: [tree()]
+  def likely(steps, possible?) do
+    Enum.flat_map(steps, fn {link, target, dispatch, inner} ->
+      inner = likely(inner, possible?)
+
+      case {runs(link), possible?.(link, target, dispatch)} do
+        {runs, possible} when runs == :never or possible == nil -> inner
+        {runs, possible} -> [{link, target, possible or runs == :possible, inner}]
+      end
+    end)
+  end
+
+  @doc "Whether the map knows where a method goes on to what it intercepts."
+  @spec goes_on?(Element.t()) :: boolean()
+  def goes_on?(%Element{attributes: %{"steps" => steps}}) when is_list(steps),
+    do: Enum.any?(steps, &match?(%{"kind" => "proceed", "nodes" => [_ | _]}, &1))
+
+  def goes_on?(_element), do: false
+
+  @typedoc """
+  Where a method goes on to what it intercepts: how many of its links it
+  follows before, and whether the last of them is the call of a method
+  that does so for it.
+  """
+  @type going_on :: {non_neg_integer(), boolean()}
+
+  @doc """
+  The links out of `from` in the order of its code
+  (`SdmapCore.Query.Flow.in_order/3`, with `key`), and where among them it
+  goes on to what it intercepts, or `nil` if it does not.
+  """
+  @spec in_order([Link.t()], Element.t(), (String.t() -> String.t() | nil)) ::
+          {[Link.t()], going_on() | nil}
+  def in_order(links, %Element{attributes: attributes}, key) do
+    flow = attributes["control_flow"]
+    at = SdmapReach.Order.proceeds(attributes)
+    steps = Enum.map(links, &{&1}) ++ if(at, do: [{{:node, at}}], else: [])
+
+    case steps |> Flow.in_order(flow, key) |> Enum.split_while(&match?({%Link{}}, &1)) do
+      {before, [_going_on | behind]} ->
+        before = Enum.map(before, &elem(&1, 0))
+        going_on = {length(before), helped?(List.last(before), flow, at, key)}
+        {before ++ Enum.map(behind, &elem(&1, 0)), going_on}
+
+      {all, []} ->
+        {Enum.map(all, &elem(&1, 0)), nil}
+    end
+  end
+
+  defp helped?(%Link{type: "calls", to: to}, flow, at, key),
+    do: at in Flow.calls_to(flow, key.(to))
+
+  defp helped?(_link, _flow, _at, _key), do: false
+
+  @doc """
+  What a method does along `links`, in this order: `steps` gives those of
+  some links, `going_on` is what `in_order/3` found. Where a method
+  it calls goes on for it, `:proceed` is in the step to that method.
+  """
+  @spec out([Link.t()], going_on() | nil, ([Link.t()] -> [{Link.t(), [tree()]}])) :: out()
+  def out(links, nil, steps), do: steps.(links)
+
+  def out(links, {n, helped?}, steps) do
+    {before, behind} = Enum.split(links, n)
+    before = steps.(before)
+
+    with true <- helped?,
+         {{link, [{l, method, possible, []}]}, rest} <- List.pop_at(before, -1),
+         true <- goes_on?(method) do
+      rest ++ [{link, [{l, method, possible, :proceed}]} | steps.(behind)]
+    else
+      _ -> before ++ [:proceed | steps.(behind)]
+    end
+  end
+
+  @doc """
+  What `from` does, as `out/3`, with the `steps` that a chain follows from
+  it, in the order of its code: like `woven/5`, but with what an
+  interceptor goes on to inside its step.
+  """
+  @spec out_of([step()], Element.t(), access(), (String.t() -> [step()])) :: out()
+  def out_of(steps, from, access, scoped) do
+    steps = unscoped(steps)
+    keys = for {_link, %Element{id: id, key: key}, _dispatch} <- steps, into: %{}, do: {id, key}
+    by_link = Enum.group_by(steps, &elem(&1, 0))
+
+    {links, going_on} =
+      steps |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> in_order(from, &key(&1, keys, access))
+
+    out(links, going_on, fn links ->
+      for l <- links, do: {l, nested(by_link[l], from, access, scoped)}
+    end)
+  end
+
+  # The steps carry most of the elements they lead to, so that their
+  # keys need no reading.
+  defp key(id, keys, access) do
+    with nil <- keys[id], %Element{key: key} <- access.element.(id), do: key
   end
 
   defp interceptions(links, access) do

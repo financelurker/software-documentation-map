@@ -63,6 +63,11 @@ defmodule SdmapReach.OrderTest do
       steps = [{link("calls", "a")}, {link("calls", "body")}, {link("calls", "b")}]
       order = Order.in_order(steps ++ [{{:node, 3}}], flow, & &1)
       assert [_, _, {{:node, 3}}, {%{to: "b"}}] = order
+
+      # The rest of a line does what else the line does, not the node itself.
+      flow = flow([call("go", 7), call("w", 7)])
+      steps = [{link("calls", "w")}, {link("writes", "t", [7])}, {{:node, 1}}]
+      assert [{{:node, 1}}, {_}, {_}] = Order.in_order(steps, flow, & &1)
     end
 
     test "what a method calls behind the last place where it goes on, each once" do

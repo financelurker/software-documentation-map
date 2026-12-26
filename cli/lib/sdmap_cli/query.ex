@@ -745,6 +745,7 @@ defmodule SdmapCli.Query do
       "ends" => step.ends,
       "dispatch" => step.dispatch
     }
+    |> Map.merge(if Map.get(step, :resumed, false), do: %{"resumed" => true}, else: %{})
     |> Map.merge(abstract_json(step))
   end
 
@@ -883,6 +884,7 @@ defmodule SdmapCli.Query do
       if(step.dispatch, do: ["(by dispatch)"], else: []) ++
         intercept_note(step.link) ++
         runs_note(step.link) ++
+        if(step.resumed, do: ["(goes on)"], else: []) ++
         cond do
           step.seen -> ["(shown above)"]
           step.ends -> ["(ends the chain)"]

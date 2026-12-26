@@ -21,7 +21,7 @@ defmodule SdmapCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Impact, Index, Information, Scan}
+  alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan}
   alias SdmapReach, as: Reach
   alias SdmapSdk.{Element, Link}
 
@@ -277,7 +277,8 @@ defmodule SdmapCore.Query do
   then not expanded again), `ends` for a contract that ends the chain
   (stored `data` and `configuration`), `dispatch` for a method that a
   `calls` link with `dispatch: true` may reach instead of the method it
-  leads to (`link` is then that `calls` link).
+  leads to (`link` is then that `calls` link), `resumed` for code that
+  intercepts the steps before it, where it goes on behind them.
   """
   @type step :: %{
           depth: pos_integer(),
@@ -286,7 +287,8 @@ defmodule SdmapCore.Query do
           element: Element.t(),
           seen: boolean(),
           ends: boolean(),
-          dispatch: boolean()
+          dispatch: boolean(),
+          resumed: boolean()
         }
 
   @doc """
@@ -334,7 +336,20 @@ defmodule SdmapCore.Query do
       steps =
         case Keyword.get(opts, :abstract) do
           nil ->
-            start |> expand(home, 1, max, index, MapSet.new([{home, start.id}])) |> elem(0)
+            Chain.steps(
+              start,
+              home,
+              %{
+                out: fn element, home ->
+                  element
+                  |> next(home, index)
+                  |> Aspects.out_of(element, Index.aspect_access(index), &scoped(&1, index))
+                end,
+                behind: &behind(&1, &2, &3, &4, index),
+                ends?: &Reach.ends?(&1, reach(index))
+              },
+              max
+            )
 
           owner ->
             access = %{
@@ -369,42 +384,6 @@ defmodule SdmapCore.Query do
     |> Enum.sort_by(fn {_, t, _} -> {t.key, t.id} end)
   end
 
-  # The steps below an element for a chain in the application `home`
-  # (rule 9), and the elements expanded so far, each with the application.
-  defp expand(_element, _home, depth, max, _index, expanded) when depth > max,
-    do: {[], expanded}
-
-  defp expand(element, home, depth, max, index, expanded) do
-    element
-    |> steps(home, index)
-    |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
-      ends =
-        SdmapSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(index))
-
-      home = behind(element, link, target, home, index)
-      at = {home, target.id}
-      seen = Aspects.runs(link) != :never and MapSet.member?(expanded, at)
-
-      step = %{
-        depth: depth,
-        link: link,
-        via: element,
-        element: target,
-        seen: seen,
-        ends: ends,
-        dispatch: dispatch
-      }
-
-      if seen or ends or Aspects.runs(link) == :never do
-        {[step | acc], expanded}
-      else
-        {below, expanded} = expand(target, home, depth + 1, max, index, MapSet.put(expanded, at))
-        {Enum.reverse(below, [step | acc]), expanded}
-      end
-    end)
-    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
-  end
-
   # What a step leads to from an element, each with whether it is reached
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
@@ -413,7 +392,7 @@ defmodule SdmapCore.Query do
   # The steps from an element with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8), in the order of its code,
   # together with `reads`: for each read its step with what belongs to it.
-  defp steps(element, home, index, reads \\ []) do
+  defp steps(element, home, index, reads) do
     element
     |> next(home, index)
     |> Aspects.woven(element, Index.aspect_access(index), &scoped(&1, index), reads)
@@ -591,7 +570,7 @@ defmodule SdmapCore.Query do
       access = impact_access(brief)
       targets = Index.elements(brief, Enum.map(starts, & &1.id))
       up = Impact.triggers(targets, access)
-      down = Impact.effects(targets ++ advice(targets, brief), access)
+      down = targets |> Enum.flat_map(&entered(&1, brief)) |> Impact.effects(access)
       # The methods of the answer, with the control flow the searches leave out.
       whole = fn found -> %{found | via: Index.elements(index, Enum.map(found.via, & &1.id))} end
 
@@ -675,17 +654,10 @@ defmodule SdmapCore.Query do
     if element.type == "unit", do: [element | methods], else: methods
   end
 
-  # The methods that intercept the methods among `starts` when they are
-  # called from outside (rule 7): their effects are the starts' too.
-  defp advice(starts, index) do
-    access = Index.aspect_access(index)
-
-    for %Element{type: "function"} = m <- starts,
-        l <- SdmapSdk.Aspect.Index.resolve(access, m.id),
-        %Element{type: "function"} = code <- [Index.element(index, l.from)],
-        uniq: true,
-        do: code
-  end
+  # A start with the methods that intercept it when it is called from
+  # outside (rule 7): their effects are the start's too.
+  defp entered(start, index),
+    do: start |> Aspects.entered(Index.aspect_access(index))
 
   @doc """
   The paths from one element to another, as `SdmapCore.Query.Impact.path/4`
@@ -836,62 +808,62 @@ defmodule SdmapCore.Query do
     Reach.others(steps, contract)
   end
 
-  # The steps out of a method as `steps/3` gives them, each with whether it
-  # is only possible, read in the order the index holds. What intercepts a
-  # method depends on its caller, so only a method that nothing intercepts
-  # is left out where it is `known?`.
+  # What a method does (`t:SdmapCore.Query.Aspects.out/0`), each step with
+  # whether it is only possible, read in the order the index holds. What
+  # intercepts a method depends on its caller, so only a method that
+  # nothing intercepts is left out where it is `known?`.
   defp outgoing(method, index, aspects, known?, home) do
     known? = &(known?.(&1) and aspects.resolve.(&1) == [])
 
-    for link <- own(Index.steps(index, method.id), home, index),
-        sure = sure(index, link, home),
-        {l, t, dispatch} <- onward(link, method, index, aspects, known?, home),
-        l.type in ["calls", "intercepts"] or l.type in @effect_links,
-        t != nil,
-        runs = Aspects.runs(l),
-        runs != :never,
-        do:
-          {l, t,
-           (dispatch and t.id not in sure) or l.attributes["handed"] == true or runs == :possible}
+    index
+    |> Index.steps(method.id)
+    |> Aspects.out(Index.going_on(index, method.id), fn links ->
+      for link <- own(links, home, index),
+          link.type == "calls" or link.type in @effect_links,
+          steps = onward(link, method, index, aspects, known?, home),
+          steps != [],
+          do: {link, steps}
+    end)
   end
 
   # What a method does along one of its links: the step, or for a
   # dispatched call the steps, with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8).
-  defp onward(%Link{type: "reads"} = link, _method, index, aspects, _known?, _home) do
-    [{link, Index.element(index, link.to), false}]
-    |> Aspects.lifecycle(aspects, &scoped(&1, index))
-  end
-
   defp onward(link, method, index, aspects, known?, home) do
-    link
-    |> served(index, home, known?)
-    |> Aspects.around(method, aspects)
-    |> Aspects.lifecycle(aspects, &scoped(&1, index))
+    sure = sure(index, link, home)
+
+    steps =
+      if link.type == "reads",
+        do: [{link, Index.element(index, link.to), false}],
+        else: served(link, index, home, known?)
+
+    steps
+    |> Enum.filter(fn {_link, target, _dispatch} -> target != nil end)
+    |> Aspects.nested(method, aspects, &scoped(&1, index))
+    |> Aspects.likely(fn l, target, dispatch ->
+      (dispatch and target.id not in sure) or l.attributes["handed"] == true
+    end)
   end
 
   # The methods that receive a contract, each with the code that
-  # intercepts it there, in front of it or behind it (rule 7). Those that
+  # intercepts it there (rule 7). Those that
   # run while the sender waits come before the listeners that run later
   # (`Impact.later/1`), as they run: what both do is found at the first.
   defp receivers(contract, reach, aspects) do
     contract
     |> Reach.offerers(reach)
     |> Enum.sort_by(fn {link, _method, possible} -> {possible, Impact.later(link) != nil} end)
-    |> Enum.flat_map(&intercepted(&1, contract, aspects))
+    |> Enum.map(fn {link, _method, possible} = receiver ->
+      {link,
+       [receiver]
+       |> Aspects.nested(contract, aspects, fn _id -> [] end)
+       |> Aspects.likely(fn l, code, _dispatch ->
+         if l.type != "intercepts" or code.type == "function", do: possible
+       end)}
+    end)
+    |> Enum.reject(fn {_link, steps} -> steps == [] end)
   end
 
-  defp intercepted({_link, _method, possible} = receiver, contract, aspects) do
-    for {l, code, _} <- Aspects.around([receiver], contract, aspects),
-        l.type != "intercepts" or code.type == "function",
-        runs = Aspects.runs(l),
-        runs != :never,
-        do: {l, code, possible or runs == :possible}
-  end
-
-  # The methods that call a method, directly or by dispatch: through a
-  # `calls` link with `dispatch: true` to a method it overrides or
-  # implements, directly or further up.
   # The aspect access of the index, which resolves what intercepts an
   # element once per question; without `intercepts` links in the map,
   # nothing does.
@@ -907,7 +879,9 @@ defmodule SdmapCore.Query do
     Map.put(access, :resolve, resolve)
   end
 
-  # The ids of the methods that call a method, sorted: those `followed/2`
+  # The ids of the methods that call a method, directly or by dispatch
+  # (through a `calls` link with `dispatch: true` to a method it overrides
+  # or implements, directly or further up), sorted: those `followed/2`
   # leads from to the method.
   defp callers(method, index) do
     direct =
