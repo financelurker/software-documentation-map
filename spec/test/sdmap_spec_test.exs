@@ -132,6 +132,15 @@ defmodule SdmapSpecTest do
       assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/handed", _}]} =
                SdmapSpec.validate(:map, with_flow.(handed.([])))
 
+      # What runs in parallel, and the nodes whose code a node waits for.
+      parallel = fn more -> update_in(flow, ["nodes", Access.at(2)], &Map.merge(&1, more)) end
+      starts = %{"parallel" => true, "waits_for" => [1, 2]}
+      assert SdmapSpec.validate(:map, with_flow.(parallel.(starts))) == :ok
+
+      for wrong <- [%{"parallel" => false}, %{"waits_for" => []}, %{"waits_for" => [-1]}] do
+        assert {:error, [_ | _]} = SdmapSpec.validate(:map, with_flow.(parallel.(wrong)))
+      end
+
       # The head of a loop over elements: only the three named fields.
       loop = fn value -> put_in(flow, ["nodes", Access.at(1), "for_each"], value) end
       each = %{"variable" => "pet", "element" => "com.example.Pet", "over" => "pets"}

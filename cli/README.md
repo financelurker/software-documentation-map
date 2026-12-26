@@ -207,7 +207,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   conditions before it (`if express()`, `if not (stock())`, `if the
   condition on line 24 holds` where the analyzer could not name it), or
   `(condition unknown)`; `after …` the calls before it that reach no
-  contract; `then, after …` an earlier use it always follows; and `(no
+  contract; `then, after …` an earlier use it always follows;
+  `while … runs` earlier uses that run in parallel and that the method has
+  not waited for yet; and `(no
   provider in the map)` for a request or message that no source of the map
   serves. `--view code` keeps the chain of every call.
 

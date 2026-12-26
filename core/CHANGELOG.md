@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A step of `chain` with abstractions has `while`: the earlier uses that may
+  still run, since the method started them in parallel. `then` names no
+  such use any more.
+
 ### Changed
 
 - Queries follow an aspect on an inherited method only for the objects it
