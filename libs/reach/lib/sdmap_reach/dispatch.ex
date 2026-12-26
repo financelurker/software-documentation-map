@@ -975,33 +975,39 @@ defmodule SdmapReach.Dispatch do
   # reference to a method of the object that a call hands on (`Port::run`,
   # a lambda node without `on`) runs on what the call that gets the
   # reference is made on. In the body of a lambda, a parameter is a value
-  # that the lambda captures, or else what the call that gets the lambda is
-  # made on, in the method that creates the lambda.
+  # that the lambda captures, or else what the call that gets the lambda
+  # gives it, in the method that creates the lambda.
   defp object(index, node, caller) do
     nodes = flow_nodes(caller.attributes)
 
     case {node, index.created[caller.key]} do
       {%{"lambda" => true}, _} when not is_map_key(node, "on") ->
-        {caller, given(nodes, Enum.find_index(nodes, &(&1 == node)))}
+        {caller, given(nodes, Enum.find_index(nodes, &(&1 == node)), 0)}
 
       {%{"on" => %{"parameter" => p}}, {creator, i}} when is_integer(p) ->
         creator = index.functions[creator]
         nodes = flow_nodes(creator.attributes)
         this = if "static" in Map.get(caller.attributes, "access", []), do: 0, else: 1
         captured = nodes |> Enum.at(i) |> Map.get("from", []) |> Enum.drop(this)
-        {creator, if(p < length(captured), do: Enum.at(captured, p), else: given(nodes, i))}
+        own = p - length(captured)
+        {creator, if(own < 0, do: Enum.at(captured, p), else: given(nodes, i, own))}
 
       _ ->
         {caller, node["on"]}
     end
   end
 
-  # What the call that gets the result of node `i` is made on.
-  defp given(nodes, i) do
-    Enum.find_value(nodes, fn node ->
-      if %{"node" => i} in List.wrap(node["from"]), do: node["on"]
-    end)
+  # What the lambda of node `i` gets as its parameter `n`: what the node
+  # says, else, for the first, what the call that gets it is made on.
+  defp given(nodes, i, n) do
+    case Enum.at(nodes, i) do
+      %{"receives" => values} -> Enum.at(values, n)
+      _ when n == 0 -> Enum.find_value(nodes, &if(gets?(&1, i), do: &1["on"]))
+      _ -> nil
+    end
   end
+
+  defp gets?(node, i), do: %{"node" => i} in List.wrap(node["from"])
 
   # The origins of a value; none for a value that cannot hold the object.
   defp origin(_context, _value, depth) when depth > 16, do: [:unknown]

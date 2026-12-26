@@ -591,6 +591,7 @@
         "from": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_value"}},
         "value": {"$ref": "#/$defs/flow_value"},
         "objects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/flow_value"}},
+        "receives": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_value"}},
         "arguments": {
           "type": "array",
           "minItems": 1,

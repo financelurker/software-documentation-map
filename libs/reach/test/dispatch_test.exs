@@ -408,6 +408,47 @@ defmodule SdmapReach.DispatchTest do
     assert length(Dispatch.targets(index, m.send, in_body, body)) == 5
   end
 
+  test "in a lambda's body, a parameter is what the lambda receives" do
+    m = map()
+    [mail, sms] = for name <- ~w(Mail Sms), do: "x.#{name}"
+    lambda = "x.Svc#lambda$both$0()V"
+
+    # What `n.send()` runs for the second parameter of a lambda.
+    second = fn receives ->
+      creating = %{"kind" => "call", "lambda" => true, "method" => lambda}
+
+      nodes = [
+        %{"kind" => "create", "class" => mail},
+        %{"kind" => "create", "class" => sms},
+        Map.merge(creating, receives),
+        %{
+          "kind" => "call",
+          "method" => "java.util.List#each()V",
+          "on" => %{"node" => 0},
+          "from" => [%{"node" => 2}]
+        }
+      ]
+
+      in_body = %{call_node() | "on" => %{"parameter" => 1}}
+
+      body =
+        method(m.svc, "lambda$both$0", %{
+          "access" => ["private", "static", "synthetic"],
+          "parameters" => ["x.Notifier", "x.Notifier"],
+          "control_flow" => %{"nodes" => [in_body]}
+        })
+
+      elements = [method(m.svc, "both", flow(nodes)), body | m.elements]
+      index = Dispatch.index(elements, m.links, m.implementations)
+      for {c, _} <- Dispatch.targets(index, m.send, in_body, body), do: c && c.key
+    end
+
+    assert second.(%{"receives" => [%{"node" => 0}, %{"node" => 1}]}) == [sms]
+    # Not what the call is made on, which is for the first parameter.
+    assert length(second.(%{"receives" => [%{"node" => 0}, nil]})) > 1
+    assert length(second.(%{})) > 1
+  end
+
   # Svc with the fields `all` (a list of Notifier) and `notifier`, a
   # method `each` with the given nodes, and the beans at the two fields.
   defp handing(nodes) do

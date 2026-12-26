@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A dispatched call on the second parameter of a lambda
+  (`first.thenCombine(second, (a, b) -> b.run())`) no longer runs on what
+  the first one is: a parameter is what the node of the lambda names as
+  `receives`.
+
 ### Added
 
 - `SdmapReach.Order.behind/1`: what a method calls behind the last place

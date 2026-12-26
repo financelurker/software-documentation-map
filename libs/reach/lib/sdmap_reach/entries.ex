@@ -443,18 +443,19 @@ defmodule SdmapReach.Entries do
 
   defp node(_node, _m, state, _ctx), do: state
 
-  # A lambda captures values, and runs with anything else; a method
-  # reference runs on anything.
+  # A lambda captures values, and runs with what its node says that it
+  # receives, else with anything; a method reference runs on anything.
   defp created(n, body, m, state, ctx) do
     if Dispatch.lambda?(body) do
       static? = "static" in (body.attributes["access"] || [])
       captured = if static?, do: n["from"] || [], else: Enum.drop(n["from"] || [], 1)
+      given = captured ++ (n["receives"] || [])
       {this, state} = eval(%{"this" => true}, m, state, ctx, 0)
       state = given(state, {:this, body.id}, this)
       count = length(body.attributes["parameters"] || [])
 
       0..(count - 1)//1
-      |> Enum.reduce(state, &argument(captured, &1, {body, m}, &2, ctx))
+      |> Enum.reduce(state, &argument(given, &1, {body, m}, &2, ctx))
       |> enter(body, ctx)
     else
       Enum.reduce(

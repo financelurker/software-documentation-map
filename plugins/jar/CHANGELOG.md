@@ -249,6 +249,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The parameters of a lambda or method reference that a method of the JDK
+  gets are what that method gives them: `b` in
+  `first.thenCombine(second, (a, b) -> b.run())` comes from `second`, not
+  from `first`. The node of the lambda names them as `receives`. A
+  collection that the method fills itself (`ports.add(new PortA());
+  ports.forEach(Port::run)`) tells the objects, too.
 - A method reference (`api::run`) of a method that may be dispatched now
   has `dispatch: true` in the control flow, as its `calls` link has, so
   that activities follow it to the implementations like a call.

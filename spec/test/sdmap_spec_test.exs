@@ -167,6 +167,11 @@ defmodule SdmapSpecTest do
         assert SdmapSpec.validate(:map, with_flow.(update.(node))) == :ok
       end
 
+      lambda = %{"kind" => "call", "method" => "x", "lambda" => true}
+      receives = &with_flow.(update.(Map.put(lambda, "receives", &1)))
+      assert SdmapSpec.validate(:map, receives.([%{"parameter" => 0}, nil])) == :ok
+      assert {:error, _} = SdmapSpec.validate(:map, receives.([]))
+
       assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/error", _}]} =
                SdmapSpec.validate(:map, with_flow.(update.(%{"kind" => "throw", "error" => ""})))
 

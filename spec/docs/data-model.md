@@ -270,7 +270,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
@@ -504,6 +504,15 @@ outside the map, but whose class is known, is a value with the key of
 this class as `class`: in
 `for (Port port : ServiceLoader.load(Port.class))`, of a class that
 `META-INF/services` names.
+
+`receives` of a node with `lambda: true` lists what the call that gets the
+lambda or method reference gives it when it runs it, one value of the
+calling method for each parameter past those in `from`: the parameter is
+that value, or an object that it holds. In
+`first.thenCombine(second, (a, b) -> b.run())`, `a` comes from `first` and
+`b` from `second`. A value is `null` where it is something else, such as
+the key of a map. The `jar` analyzer sets it for the methods of the JDK
+that it knows.
 
 `objects` of an entry in the `fields` of a `unit` lists the keys of the
 classes, sorted, of the objects that the field or the collection in it
@@ -2057,8 +2066,10 @@ The object of a node is its `on`, with two exceptions for nodes with
 on (`Port::run`, a node without `on`) runs on what the call that gets
 the reference is made on. In the body of a lambda, a parameter is a
 value that the lambda captures (the `from` of its node in the method
-that creates it) or, past those, what the call that gets the lambda is
-made on there (`ports.forEach(port -> port.run())`).
+that creates it) or, for the first past those, what the call that gets
+the lambda is made on there (`ports.forEach(port -> port.run())`). Where
+the node of the reference or lambda has `receives`, the values there
+count instead.
 
 A class that can have objects (neither an interface nor abstract) runs
 the nearest method with code that it declares or inherits; a bridge

@@ -185,6 +185,21 @@ defmodule SdmapReach.EntriesTest do
     assert calls(go, Map.merge(code, body)) == [[@a, pick], [pick, @b]]
   end
 
+  test "what a lambda receives for the entry" do
+    go = "x.App#go(x.Port)V"
+    lambda = "x.App#lambda$go$0(x.Port)V"
+    static = %{"access" => ["private", "static", "synthetic"], "parameters" => ["x.Port"]}
+    gives = %{"lambda" => true, "receives" => [@first]}
+    code = both(&[new(&1), call(go, nil, [at(1)])])
+
+    body = %{
+      go => takes([Map.merge(call(lambda, nil), gives)]),
+      lambda => {[run(@first)], static}
+    }
+
+    assert calls(lambda, Map.merge(code, body)) == [[@a], [@b]]
+  end
+
   test "a lambda that a library runs for the entry" do
     lambda = &"x.App#lambda$#{&1}()V"
     hidden = {[], %{"access" => ["private", "static", "synthetic"]}}

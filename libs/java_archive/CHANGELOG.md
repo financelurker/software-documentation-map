@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Given`: what the methods of the JDK give to the
+  functions that they get. `SdmapJavaArchive.Objects.mark/1` adds it to
+  lambdas and method references as `receives`.
+- `SdmapJavaArchive.Objects` follows what `complete` puts into a new
+  `CompletableFuture`.
 - `SdmapJavaArchive.TextFlow` knows the type of an object from an
   `instanceof` (`if (c instanceof Host) host = c`): `on` of a call, and a
   fourth element of a `:result` part. `others` has the fields that a method

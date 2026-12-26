@@ -103,6 +103,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- The new optional attribute `receives` of the node of a lambda in a
+  `control_flow` lists what the call that gets the lambda gives it, one
+  value for each of its parameters. "Narrowing a dispatched call" reads it.
 - The node of a lambda in a `control_flow` may say where it runs: `runs`,
   the number of the node that runs it, if that is not the first that uses
   it, and `kept: true` if nothing in the method is known to run it. The

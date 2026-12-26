@@ -18,13 +18,18 @@ defmodule SdmapJavaArchive.Objects do
   is returned, stored elsewhere or passed to other code, or gets
   something that is not known, nothing is said about it. An object from
   another method is named by its class.
+
+  A lambda or method reference that a method of the JDK gets has as
+  `receives` what that method gives it (see `SdmapJavaArchive.Given`).
   """
+
+  alias SdmapJavaArchive.Given
 
   @max_rounds 4
   # Values are followed that far.
   @max_steps 20
 
-  @containers ~r/^java\.util\.(concurrent\.)?(\w*(List|Set|Map|Queue|Deque|Stack|Vector|Hashtable)|atomic\.AtomicReference)$/
+  @containers ~r/^java\.util\.(concurrent\.)?(\w*(List|Set|Map|Queue|Deque|Stack|Vector|Hashtable)|atomic\.AtomicReference|CompletableFuture)$/
   @made ~r/^java\.util\.((List|Set|stream\.Stream|Optional)#of(Nullable)?|Arrays#asList|Collections#singleton(List)?|concurrent\.CompletableFuture#completedFuture)\(/
   @made_map ~r/^java\.util\.(Map#(of|entry)|Collections#singletonMap)\(/
   @passed ~r/^java\.util\.((List|Set|Map)#copyOf|Collections#(unmodifiable|synchronized)\w+)\(/
@@ -38,21 +43,22 @@ defmodule SdmapJavaArchive.Objects do
   @called ~r/^java\.util\.(function\.Supplier#get|concurrent\.(Callable#call|CompletableFuture#supplyAsync))\(/
 
   # What puts its last argument, or what that holds, into a container.
-  @adds ~w(add addFirst addLast offer offerFirst offerLast push put putIfAbsent set lazySet getAndSet)
+  @adds ~w(add complete addFirst addLast offer offerFirst offerLast push put putIfAbsent set lazySet getAndSet)
   @adds_all ~w(addAll putAll)
   # What changes it in another way, or gives a view that does.
   @changes ~w(subList subMap headMap tailMap descendingMap descendingSet merge compute computeIfPresent replaceAll replace compareAndSet updateAndGet
-              getAndUpdate accumulateAndGet getAndAccumulate setValue)
+              getAndUpdate accumulateAndGet getAndAccumulate setValue completeAsync
+              completeOnTimeout orTimeout toCompletableFuture)
   # What code of the JDK only reads.
-  @reads ~r/^java\.(lang\.String\w*#|io\.|util\.((concurrent\.)?\w*(List|Set|Map|Queue|Deque|Stack|Vector)#(<init>|copyOf|containsAll|removeAll|retainAll|equals|addAll|putAll)|Collections#(unmodifiable|sort|reverse|shuffle|max|min|frequency)|Objects#(equals|hash|toString|isNull|nonNull)))/
+  @reads ~r/^java\.(lang\.String\w*#|io\.|util\.(concurrent\.CompletableFuture#(then|accept|apply|run|allOf|anyOf)|(concurrent\.)?\w*(List|Set|Map|Queue|Deque|Stack|Vector)#(<init>|copyOf|containsAll|removeAll|retainAll|equals|addAll|putAll)|Collections#(unmodifiable|sort|reverse|shuffle|max|min|frequency)|Objects#(equals|hash|toString|isNull|nonNull)))/
   # Methods of other code, and `offer(object, time, unit)`.
   @other ~r/^(?!java\.)|#offer\w*\(.*TimeUnit;/
   # What changes a container through a part of it.
   @inside ~r/^java\.util\.(ListIterator#(add|set)|Map\$Entry#setValue)\(/
 
   @doc """
-  Adds `"objects"` to the `call` nodes of the methods, and `:objects`, the
-  names of classes, to the fields that hold objects of a class that their
+  Adds `"objects"` and `"receives"` to the `call` nodes of the methods, and
+  `:objects`, the names of classes, to the fields that hold objects of a class that their
   type does not tell.
   """
   @spec mark([class]) :: [class]
@@ -196,9 +202,12 @@ defmodule SdmapJavaArchive.Objects do
   defp marked(%{control_flow: %{"nodes" => nodes, "truncated" => false} = flow} = m, class, ctx) do
     at = ctx.methods["#{class}##{m.name}#{m.descriptor}"]
 
+    receives = receives(nodes, at, ctx)
+
     nodes =
-      for node <- nodes do
-        with %{"kind" => "call", "method" => "java.util." <> _}
+      for {node, i} <- Enum.with_index(nodes) do
+        with nil <- receives[i],
+             %{"kind" => "call", "method" => "java.util." <> _}
              when not is_map_key(node, "lambda") <-
                node,
              false <- is_map_key(node, "objects"),
@@ -206,6 +215,7 @@ defmodule SdmapJavaArchive.Objects do
              [_ | _] = objects <- named(found, at, ctx) do
           Map.put(node, "objects", objects |> Enum.uniq() |> Enum.sort())
         else
+          [_ | _] = values -> Map.put(node, "receives", values)
           _ -> node
         end
       end
@@ -214,6 +224,106 @@ defmodule SdmapJavaArchive.Objects do
   end
 
   defp marked(method, _class, _ctx), do: method
+
+  # What each lambda gets from the method of the JDK that gets it, by its
+  # node: nothing for one that several nodes use, as each may run it.
+  defp receives(nodes, at, ctx) do
+    uses =
+      for %{} = node <- nodes,
+          {value, n} <- [{node["on"], nil} | Enum.with_index(List.wrap(node["from"]))],
+          %{"node" => i} <- one_of(value),
+          is_map_key(elem(at.nodes, i), "lambda"),
+          do: {i, {node, n}}
+
+    for {i, uses} <- Enum.group_by(uses, &elem(&1, 0), &elem(&1, 1)),
+        [sources | _] <- [for({node, n} <- uses, given = given(node)[n], do: given)],
+        into: %{} do
+      case uses do
+        [{node, _n}] -> {i, Enum.map(sources, &value(&1, node, at, ctx))}
+        _ -> {i, Enum.map(sources, fn _ -> nil end)}
+      end
+    end
+  end
+
+  defp given(%{"kind" => "call", "method" => key} = node)
+       when is_binary(key) and not is_map_key(node, "lambda"),
+       do: Given.to(key) || %{}
+
+  defp given(_node), do: %{}
+
+  defp one_of(%{"one_of" => values}), do: values
+  defp one_of(value), do: [value]
+
+  # A source as a value of the method; `nil` if it is not known.
+  defp value(source, node, at, ctx) do
+    with %{"one_of" => []} <- gives(source, node, at, ctx), do: nil
+  end
+
+  defp gives(sources, node, at, ctx) when is_list(sources) do
+    values = for source <- sources, do: gives(source, node, at, ctx)
+
+    if nil in values,
+      do: nil,
+      else: values |> Enum.flat_map(&one_of/1) |> any()
+  end
+
+  defp gives(:element, node, at, ctx), do: content(node["on"], at, ctx)
+  defp gives({:held, n}, node, at, ctx), do: node |> argument(n) |> content(at, ctx)
+  defp gives({:argument, n}, node, _at, _ctx), do: argument(node, n)
+
+  defp gives({:returned, n}, node, at, ctx) do
+    case node |> gave(n, at, ctx) |> named(at, ctx) do
+      :unknown -> nil
+      values -> any(values)
+    end
+  end
+
+  defp gives(nil, _node, _at, _ctx), do: nil
+
+  defp any(values) do
+    case values |> Enum.uniq() |> Enum.sort() do
+      [] -> %{"one_of" => []}
+      [value] -> value
+      values -> %{"one_of" => values}
+    end
+  end
+
+  defp argument(node, n), do: node["from"] |> List.wrap() |> Enum.at(n)
+
+  # A container that the method makes holds what the code puts there; any
+  # other value tells by itself what it holds.
+  defp content(%{"one_of" => values}, at, ctx) do
+    values = Enum.map(values, &content(&1, at, ctx))
+    if nil in values, do: nil, else: values |> Enum.flat_map(&one_of/1) |> any()
+  end
+
+  defp content(%{"node" => i} = value, at, ctx) do
+    with %{"kind" => "create"} <- elem(at.nodes, i),
+         found when is_list(found) <- held(value, at, ctx, @max_steps),
+         objects when is_list(objects) <- named(found, at, ctx),
+         do: any(objects),
+         else: (_ -> value)
+  end
+
+  defp content(value, _at, _ctx), do: value
+
+  # What the function that is argument `n` returns, other than what it got
+  # from itself.
+  defp gave(node, n, at, ctx) do
+    objects = fn
+      :element -> held(node["on"], at, ctx, @max_steps)
+      {:held, n} -> node |> argument(n) |> held(at, ctx, @max_steps)
+      {:argument, n} -> node |> argument(n) |> itself(at, ctx, @max_steps)
+      {:returned, ^n} -> []
+      _ -> :unknown
+    end
+
+    got = for sources <- given(node)[n] || [], do: sources |> List.wrap() |> gets(objects)
+    node |> argument(n) |> itself(at, ctx, @max_steps) |> returned(got, ctx, @max_steps)
+  end
+
+  defp gets([], _objects), do: :unknown
+  defp gets(sources, objects), do: all(sources, objects)
 
   defp field(field, class, ctx) do
     type = field.descriptor |> String.slice(1..-2//1) |> String.replace("/", ".")
@@ -409,7 +519,7 @@ defmodule SdmapJavaArchive.Objects do
         held(last, at, ctx, steps)
 
       name == "computeIfAbsent" ->
-        last |> itself(at, ctx, steps) |> returned(:unknown, ctx, steps)
+        last |> itself(at, ctx, steps) |> returned([], ctx, steps)
 
       true ->
         []
@@ -440,7 +550,7 @@ defmodule SdmapJavaArchive.Objects do
       key =~ @made_map -> from |> Enum.drop(1) |> Enum.take_every(2) |> all(its)
       key =~ @passed -> held(List.first(from), at, ctx, steps - 1)
       key =~ @checked -> from |> Enum.take(if key =~ "Else", do: 2, else: 1) |> all(its)
-      key =~ @called -> its.(function) |> returned(:unknown, ctx, steps - 1)
+      key =~ @called -> its.(function) |> returned([], ctx, steps - 1)
       true -> taken(name(key), node, at, ctx, steps - 1)
     end
   end
@@ -459,7 +569,7 @@ defmodule SdmapJavaArchive.Objects do
         both(held(on, at, ctx, steps), itself(last, at, ctx, steps))
 
       name in @mapped ->
-        last |> itself(at, ctx, steps) |> returned(held(on, at, ctx, steps), ctx, steps)
+        last |> itself(at, ctx, steps) |> returned([held(on, at, ctx, steps)], ctx, steps)
 
       true ->
         :unknown
@@ -479,8 +589,9 @@ defmodule SdmapJavaArchive.Objects do
     end
   end
 
-  # What lambdas and method references return for `given`: `PortA::new`,
-  # `x -> new PortA()`, `x -> (Port) x`.
+  # What lambdas and method references return: `PortA::new`,
+  # `x -> new PortA()`, `x -> (Port) x`, with the objects `given` for each
+  # of their parameters.
   defp returned(functions, given, ctx, steps) do
     all(functions, fn
       {_at, %{"static" => _} = value} ->
@@ -501,7 +612,7 @@ defmodule SdmapJavaArchive.Objects do
     with %{whole?: true} = body <- ctx.methods[key],
          [_ | _] = values <- for(%{"kind" => "return"} = n <- body.all, do: n["value"]) do
       all(values, fn
-        %{"parameter" => 0} when not is_map_key(lambda, "from") -> given
+        %{"parameter" => i} when not is_map_key(lambda, "from") -> Enum.at(given, i, :unknown)
         value -> itself(value, body, ctx, steps - 1)
       end)
     else
