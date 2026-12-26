@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call on what a container holds that the code makes in sight reaches
+  only the methods of these objects (`objects` of a `create` node), and a
+  method reference on a known object (`port::run`) is a call on it.
 - A dispatched call on the second parameter of a lambda
   (`first.thenCombine(second, (a, b) -> b.run())`) no longer runs on what
   the first one is: a parameter is what the node of the lambda names as

@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Holders`: what the collections, maps, futures, queues
+  and atomic references of the JDK hold, as one table.
+  `SdmapJavaArchive.Objects` follows objects through all of them, through
+  lambdas and method references (`future::complete`), and through methods
+  that get or return the container and that only code in sight calls.
 - `SdmapJavaArchive.Given`: what the methods of the JDK give to the
   functions that they get. `SdmapJavaArchive.Objects.mark/1` adds it to
   lambdas and method references as `receives`.

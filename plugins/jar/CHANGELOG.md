@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call on an object that comes out of a `Future`, a `CompletableFuture`,
+  a queue, an atomic reference or a map leads to the classes that the code
+  puts there, also where a helper method or a lambda fills it, instead of
+  every class with the method.
 - The control flow of a method keeps up to 5,000 steps instead of 500. The
   warning `truncated_control_flow` names each method that has more.
 - Where a collection, an array or a static field holds only certain

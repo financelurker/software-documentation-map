@@ -200,6 +200,14 @@ defmodule SdmapReach.EntriesTest do
     assert calls(lambda, Map.merge(code, body)) == [[@a], [@b]]
   end
 
+  test "a reference to a method of an object that the entry hands over" do
+    go = "x.App#go(x.Port)V"
+    code = both(&[new(&1), call(go, nil, [at(1)])])
+    reference = Map.put(run(@first), "lambda", true)
+
+    assert calls(go, Map.put(code, go, takes([reference]))) == [[@a], [@b]]
+  end
+
   test "a lambda that a library runs for the entry" do
     lambda = &"x.App#lambda$#{&1}()V"
     hidden = {[], %{"access" => ["private", "static", "synthetic"]}}
