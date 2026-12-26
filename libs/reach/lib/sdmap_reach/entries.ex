@@ -416,6 +416,9 @@ defmodule SdmapReach.Entries do
     # What such a node hands on may all run.
     state = ran(state, {m.id, :handed}, n["handed"] || [])
 
+    # A reference to a method of an object that is known is a call on it.
+    n = if n["lambda"] == true and is_map_key(n, "on"), do: referred(n), else: n
+
     if n["lambda"] == true do
       created(n, called, m, state, ctx)
     else
@@ -442,6 +445,8 @@ defmodule SdmapReach.Entries do
   end
 
   defp node(_node, _m, state, _ctx), do: state
+
+  defp referred(n), do: n |> Map.delete("lambda") |> Map.put("from", n["receives"] || [])
 
   # A lambda captures values, and runs with what its node says that it
   # receives, else with anything; a method reference runs on anything.
@@ -599,7 +604,7 @@ defmodule SdmapReach.Entries do
       %{"kind" => "call", "lambda" => true, "method" => key} ->
         {[{:lambda, key}], state}
 
-      %{"kind" => "call", "objects" => values} ->
+      %{"objects" => values} ->
         seen(%{"one_of" => values}, m, state, ctx, depth + 1)
 
       %{"kind" => "call", "method" => key} = n when is_map_key(ctx.index.functions, key) ->

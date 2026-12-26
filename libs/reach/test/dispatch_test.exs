@@ -426,7 +426,8 @@ defmodule SdmapReach.DispatchTest do
           "method" => "java.util.List#each()V",
           "on" => %{"node" => 0},
           "from" => [%{"node" => 2}]
-        }
+        },
+        %{"kind" => "create", "class" => "java.util.List", "objects" => [%{"node" => 1}]}
       ]
 
       in_body = %{call_node() | "on" => %{"parameter" => 1}}
@@ -444,6 +445,8 @@ defmodule SdmapReach.DispatchTest do
     end
 
     assert second.(%{"receives" => [%{"node" => 0}, %{"node" => 1}]}) == [sms]
+    # A container with these objects stands for them.
+    assert second.(%{"receives" => [nil, %{"node" => 4}]}) == [sms]
     # Not what the call is made on, which is for the first parameter.
     assert length(second.(%{"receives" => [%{"node" => 0}, nil]})) > 1
     assert length(second.(%{})) > 1

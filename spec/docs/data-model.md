@@ -271,7 +271,7 @@ activity diagram. It holds:
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
   | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
-  | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
+  | `create` | create object action | `class`; `method`: the constructor, if known; `from` and `objects` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
@@ -497,9 +497,11 @@ one that the method makes, or one in a private field. In
 `for (Port port : List.of(new PortA(), new PortB()))`, the calls of
 `List.of`, `List.iterator()` and `Iterator.next()` name the two nodes, and
 so do those of a list from `new ArrayList<>()` with its `add`, of a map,
-an `Optional` or an `AtomicReference`. It is left out unless every object
-in the container is known, and so once other code gets the container. An
-object that another method makes, or that the method gets from code
+an `Optional`, an `AtomicReference`, a `BlockingQueue` or a `Future`, whose
+tasks and callbacks return the objects. A `create` node of such a container
+lists what it holds the same way. It is left out unless every object
+in the container is known, and so once code outside the map gets the
+container. An object that another method makes, or that the method gets from code
 outside the map, but whose class is known, is a value with the key of
 this class as `class`: in
 `for (Port port : ServiceLoader.load(Port.class))`, of a class that
@@ -510,8 +512,9 @@ lambda or method reference gives it when it runs it, one value of the
 calling method for each parameter past those in `from`: the parameter is
 that value, or an object that it holds. In
 `first.thenCombine(second, (a, b) -> b.run())`, `a` comes from `first` and
-`b` from `second`. A value is `null` where it is something else, such as
-the key of a map. The `jar` analyzer sets it for the methods of the JDK
+`b` from `second`. Of a container, the value is the node that makes it,
+with its `objects`, or the objects themselves. A value is `null` where it
+is something else, such as the key of a map. The `jar` analyzer sets it for the methods of the JDK
 that it knows.
 
 `objects` of an entry in the `fields` of a `unit` lists the keys of the

@@ -197,6 +197,7 @@ defmodule SdmapJavaArchive.DataFlowTest do
              {"cast", "Optional#get", one},
              {"orThrow", "Optional#ofNullable", one},
              {"orThrow", "Optional#orElseThrow", one},
+             {"changeable", "ArrayList#<init>", one},
              {"changeable", "List#of", one},
              {"changeable", "List#get", one},
              {"changed", "Optional#of", one}
@@ -207,14 +208,20 @@ defmodule SdmapJavaArchive.DataFlowTest do
     {class, results} = objects("Held")
     [owner, not_found] = both = ["io.sdmap.flow.Owner", "io.sdmap.flow.NotFound"]
 
-    # Not: what other code gets (`shown`, `handedOn`, `lostInCatch`), may
+    # Not: what other code gets (`shown`, `lostInCatch`), may
     # change (`addedByLibrary`, `throughView`) or puts there (`unknown`).
     assert results == [
              {"fromField", "List#get", Enum.sort(both)},
              {"fromMap", "Map#get", [owner]},
+             {"list", "ArrayList#<init>", both},
              {"list", "List#of", [not_found]},
              {"list", "List#get", both},
+             {"handedOn", "ArrayList#<init>", [owner]},
+             {"handedOn", "List#get", [owner]},
+             {"sized", "List#get", [owner]},
+             {"made", "HashMap#<init>", [not_found]},
              {"made", "Map#computeIfAbsent", [not_found]},
+             {"reference", "AtomicReference#<init>", [owner]},
              {"reference", "AtomicReference#get", [owner]},
              {"later", "CompletableFuture#supplyAsync", [owner]},
              {"later", "CompletableFuture#join", [owner]},

@@ -1122,13 +1122,14 @@ defmodule SdmapReach.Dispatch do
     end)
   end
 
-  defp made_by(index, _m, %{"kind" => "create", "class" => class}, _depth),
-    do: if(Map.has_key?(index.classes, class), do: [class], else: :unknown)
+  defp made_by(index, _m, %{"kind" => "create", "class" => class} = node, _depth)
+       when not is_map_key(node, "objects"),
+       do: if(Map.has_key?(index.classes, class), do: [class], else: :unknown)
 
   defp made_by(_index, _m, %{"kind" => "call", "lambda" => true, "method" => key}, _depth),
     do: [key]
 
-  defp made_by(index, m, %{"kind" => "call", "objects" => values}, depth),
+  defp made_by(index, m, %{"objects" => values}, depth),
     do: all_made(index, for(v <- values, do: {m, v}), depth)
 
   defp made_by(
