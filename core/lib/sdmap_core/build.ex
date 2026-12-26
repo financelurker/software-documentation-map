@@ -626,18 +626,11 @@ defmodule SdmapCore.Build do
   defp run_batch(batch, {listed, plugins, sources, readers, source_ids}, state) do
     {state, view} = view(state)
 
-    ready =
+    runs =
       for analyzer <- batch,
           module = Map.fetch!(plugins.analyzers, analyzer.type),
           Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
-          do: {analyzer, module}
-
-    asked = for {analyzer, module} <- ready, not Map.has_key?(listed, analyzer.type), do: module
-    applying = applying(asked, input(state, view, sources, readers, %{}))
-
-    runs =
-      for {analyzer, module} <- ready,
-          do: {analyzer, module, Map.has_key?(listed, analyzer.type) or module in applying}
+          do: {analyzer, module, runs?(analyzer, module, listed, state, view, sources, readers)}
 
     report = state.progress
 
@@ -663,6 +656,11 @@ defmodule SdmapCore.Build do
     end)
   end
 
+  defp runs?(analyzer, module, listed, state, view, sources, readers),
+    do:
+      Map.has_key?(listed, analyzer.type) or
+        applies?(module, input(state, view, sources, readers, %{}))
+
   # What becomes of a candidate that never got to run: a listed one is
   # skipped and reported, any other one did not apply.
   defp leave_out(analyzer, state, listed, plugins) do
@@ -683,28 +681,12 @@ defmodule SdmapCore.Build do
     end
   end
 
-  # The analyzers of `modules` that apply to the input. One without the
-  # optional callback applies only if listed. A crash counts as not
-  # applying; the analyzer's own run would report it. One process asks them
-  # all, since each process gets a copy of what was found so far; only if a
-  # crash ends it, each is asked in a process of its own.
-  defp applying(modules, input) do
-    asked = Enum.filter(modules, &function_exported?(&1, :applies?, 1))
-
-    case asked != [] and Isolated.run(input, &Enum.filter(asked, fn m -> applies?(m, &1) end)) do
-      false -> []
-      {:ok, applying} -> applying
-      {:crashed, _message} -> Enum.filter(asked, &alone?(&1, input))
-    end
-  end
-
-  defp alone?(module, input), do: Isolated.run(input, &applies?(module, &1)) == {:ok, true}
-
-  defp applies?(module, input) do
-    module.applies?(input) == true
-  catch
-    _, _ -> false
-  end
+  # An analyzer without the optional callback applies only if listed. A
+  # crash counts as not applying; the analyzer's own run would report it.
+  defp applies?(module, input),
+    do:
+      function_exported?(module, :applies?, 1) and
+        Isolated.run(input, &module.applies?/1) == {:ok, true}
 
   # The elements and links found so far, sorted as in a map. They are
   # sorted once after each change and kept for the steps that follow.
