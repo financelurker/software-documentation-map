@@ -216,7 +216,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   such as transactions), from the outside in, as `intercepts` steps with
   their stage and phase (`(transport, before)`, `(invocation,
   after_throwing, only on failure)`); a call within one class passes no
-  proxy.
+  proxy. Code round a call that does more once it has gone on to it comes
+  again behind the call, marked `(goes on)`, with the rest.
 - `impact ELEMENT`: what a method or a contract sets off and what sets it
   off, as Markdown over the whole map, without the decisions and without
   a depth. Each section shows only if it has items. `element` names it

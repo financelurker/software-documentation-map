@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query impact` and `path` show what an aspect does before a method,
+  what the method does and what the aspect does afterwards in this order.
+  A path to an effect of the method no longer leaves out the aspect.
+  `query chain --view code` shows such an aspect again behind the method,
+  marked `(goes on)` (`resumed` in JSON).
+- `sdmap query path` marks effects that may not happen as `(possible)`, as
+  `query impact` does (`possible` in JSON).
+
 - `sdmap diagram sequence --view code` shows what an aspect calls after it
   goes on to the call behind the call also when it reads the map from the
   cache, and a call that the aspect makes on both sides twice.

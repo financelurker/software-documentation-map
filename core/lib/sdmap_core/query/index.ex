@@ -17,7 +17,7 @@ defmodule SdmapCore.Query.Index do
   give the same answers, in whatever order they come.
   """
 
-  alias SdmapCore.Query.{Dispatched, Flow}
+  alias SdmapCore.Query.{Aspects, Dispatched}
   alias SdmapCore.Query.Index.Files
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
@@ -39,7 +39,8 @@ defmodule SdmapCore.Query.Index do
         element, by type, key of the contract and its id,
       * `{{:steps, id}, links}`: the links along which
         `SdmapCore.Query.impact/4` goes on from code, in the order of the
-        code (see `steps/2`),
+        code (see `steps/2`), and `{{:going_on, id}, place}`: where among
+        them code goes on to what it intercepts (see `going_on/2`),
       * `{{:offered, id}, links}`: realization links with role `in` to the
         contract, sorted as `out`,
       * `{{:overriders, id}, ids}`: the methods with an `overrides` or
@@ -202,7 +203,7 @@ defmodule SdmapCore.Query.Index do
     [
       groups(:calls, calls),
       groups(:uses, uses),
-      groups(:steps, steps(elements, calls, uses, reads, key)),
+      steps(elements, calls, uses, reads, key),
       groups(
         :offered,
         known |> Enum.filter(&(role(&1) == :in)) |> Enum.group_by(& &1.to)
@@ -229,16 +230,17 @@ defmodule SdmapCore.Query.Index do
     |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, rank)} end)
   end
 
-  # The links of `steps/2`, by the code they come from.
+  # The rows of `steps/2` and `going_on/2`.
   defp steps(elements, calls, uses, reads, key) do
     for e <- elements,
         SdmapSpec.Contract.concept(e.type) == nil,
         [own, used, read] = Enum.map([calls, uses, reads], &Map.get(&1, e.id, [])),
         links = Enum.reject(own ++ used, &Map.has_key?(&1.attributes, "entities")) ++ read,
-        links != [] do
-      steps = links |> Enum.map(&{&1}) |> Flow.in_order(e.attributes["control_flow"], key)
-      {e.id, Enum.map(steps, &elem(&1, 0))}
-    end
+        links != [] or Aspects.goes_on?(e),
+        {links, going_on} = Aspects.in_order(links, e, key),
+        {kind, value} <- [steps: links, going_on: going_on],
+        value not in [[], nil],
+        do: {{kind, e.id}, value}
   end
 
   defp groups(kind, groups), do: for({id, list} <- groups, do: {{kind, id}, list})
@@ -454,6 +456,13 @@ defmodule SdmapCore.Query.Index do
   """
   @spec steps(t(), String.t()) :: [Link.t()]
   def steps(index, id), do: lookup(index, {:steps, id}, [])
+
+  @doc """
+  Where among its `steps/2` the code `id` goes on to what it intercepts
+  (`SdmapCore.Query.Aspects.in_order/3`), or `nil` if it does not.
+  """
+  @spec going_on(t(), String.t()) :: Aspects.going_on() | nil
+  def going_on(index, id), do: lookup(index, {:going_on, id}, nil)
 
   @doc "Whether `SdmapCore.Query.entries/5` lists the element `id` by default."
   @spec exposed?(t(), String.t()) :: boolean()

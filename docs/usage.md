@@ -293,8 +293,9 @@ Cross-cutting behaviour, such as a servlet filter, a transaction or an
 aspect, runs where a method is called without a call in the code.
 `chain`, `impact` and `path` pass it as the specification's chain rule
 says: before a method or a contract, the code that intercepts it runs,
-from the outside in (by stage, then order). A call within one class does
-not pass a proxy. A call that leaves the application, such as a gRPC
+from the outside in (by stage, then order). What an aspect does after it
+goes on to the method (`proceed()`) comes behind what the method does. A
+call within one class does not pass a proxy. A call that leaves the application, such as a gRPC
 request, passes the client interceptors of the client it goes through
 (a gRPC channel, the Spring `RestTemplate`, `RestClient` or
 `WebClient` bean whose field the code calls it on, or an OpenFeign

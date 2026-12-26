@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact`, `path` and `chain` follow code round a method up to where
+  it goes on to it, then the method, then the rest. `impact` listed the
+  method last; `path` left out what runs before a method on the way to its
+  effects and gave effects that come later as on the way. A condition for
+  going on to the method is one of the path. In `chain` without
+  abstractions such code comes again behind the method (`resumed`).
+- The effects of a `path` say whether they are only `possible`, as those of
+  `impact` do.
+- The query index has a new format: where code goes on to what it
+  intercepts (`going_on`).
+
 - `query chain` in a view with abstractions lists what an aspect uses after
   it goes on to the call behind what the call uses. What an aspect uses has
   the condition of the call that it intercepts, no longer an unknown one;

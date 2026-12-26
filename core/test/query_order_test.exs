@@ -246,7 +246,8 @@ defmodule SdmapCore.QueryOrderTest do
   ## Random code: the methods m0 to m4 do their steps line by line: write
   ## a table, publish an event, call a method, or call a port, which m3 or
   ## m4 or both implement. Methods listen to the events, and code `aI` that
-  ## writes its own table may run before or after mI.
+  ## writes its own table may run before or after mI, or round it, with
+  ## another table (`tzI`) once mI has run.
 
   defp code do
     some = &map(list_of(&1, &2), fn found -> Enum.uniq(found) end)
@@ -264,7 +265,7 @@ defmodule SdmapCore.QueryOrderTest do
       listeners: list_of(some.(integer(0..4), max_length: 2), length: 2),
       implementers: list_of(some.(integer(3..4), length: 2), length: 2),
       proven: boolean(),
-      advice: list_of(member_of([nil, "before", "after"]), length: 3)
+      advice: list_of(member_of([nil, "before", "after", "around"]), length: 3)
     })
   end
 
@@ -310,12 +311,7 @@ defmodule SdmapCore.QueryOrderTest do
         Link.new("listens", target({:call, j}).id, target({:publish, e}).id, attributes)
       end
 
-    advice =
-      for {phase, i} <- Enum.with_index(code.advice), phase != nil do
-        {code, own} = {code_of("a", i, []), table("ta#{i}")}
-        runs = Link.new("intercepts", code.id, target({:call, i}).id, %{"phase" => phase})
-        {[code, own], [runs, Link.new("writes", code.id, own.id)]}
-      end
+    advice = for {phase, i} <- Enum.with_index(code.advice), phase != nil, do: advice_of(phase, i)
 
     targets =
       for({kind, last} <- [write: 2, publish: 1, port: 1], i <- 0..last, do: target({kind, i}))
@@ -326,13 +322,29 @@ defmodule SdmapCore.QueryOrderTest do
        implements ++ listens ++ Enum.flat_map(advice, &elem(&1, 1))}
   end
 
+  # The code `aI` with its tables, and its links.
+  defp advice_of(phase, i) do
+    code = code_of("a", i, for({name, line} <- [w: 1, go: 2, w: 3], do: call(name, line)))
+    goes_on = [%{"kind" => "proceed", "layer" => "l", "nodes" => [2]}]
+    code = if phase == "around", do: put_in(code.attributes["steps"], goes_on), else: code
+    own = for {n, line} <- written(phase), do: {table("#{n}#{i}"), %{"lines" => [line]}}
+    runs = Link.new("intercepts", code.id, target({:call, i}).id, %{"phase" => phase})
+
+    {[code | Enum.map(own, &elem(&1, 0))],
+     [runs | for({t, lines} <- own, do: Link.new("writes", code.id, t.id, lines))]}
+  end
+
+  defp written("around"), do: [{"ta", 1}, {"tz", 3}]
+  defp written(_phase), do: [{"ta", 1}]
+
   # Every effect as often as a way without a loop leads to it, in the
   # order of the code: `{effect, method, at}`. `around`: the same for the
-  # code that runs before or after the method.
+  # code that runs before or after the method. Where a method calls itself
+  # again, the code round it has not come to its end: that follows once.
   defp ways(code, i, way, at, around \\ nil) do
-    if Enum.at(code.advice, i) == "after",
-      do: own(code, i, way, at) ++ advice(code, i, around || at),
-      else: advice(code, i, around || at) ++ own(code, i, way, at)
+    {first, last} = code |> advice(i, around || at) |> Enum.split(before(code, i))
+    again = i in way and Enum.at(code.advice, i) == "around"
+    first ++ own(code, i, way, at) ++ if(again, do: [], else: last)
   end
 
   defp own(code, i, way, at) do
@@ -340,8 +352,14 @@ defmodule SdmapCore.QueryOrderTest do
     Enum.flat_map(steps, &along(&1, code, i, [i | way], at))
   end
 
-  defp advice(code, i, at),
-    do: if(Enum.at(code.advice, i), do: [{"writes ta#{i}", "a#{i}", at}], else: [])
+  defp before(code, i), do: if(Enum.at(code.advice, i) == "after", do: 0, else: 1)
+
+  defp advice(code, i, at) do
+    phase = Enum.at(code.advice, i)
+
+    for {n, _line} <- if(phase, do: written(phase), else: []),
+        do: {"writes #{n}#{i}", "a#{i}", at}
+  end
 
   defp along({:write, t}, _code, i, _way, at), do: [{"writes t#{t}", "m#{i}", at}]
   defp along({:call, j}, code, _i, way, at), do: ways(code, j, way, at)
@@ -428,15 +446,7 @@ defmodule SdmapCore.QueryOrderTest do
       {:ok, r} = Query.impact(elements, Enum.shuffle(links), question, [])
       at = %{depth: 0, behind: nil, later: nil, sure: true}
 
-      # The code that runs around the methods of a unit comes last.
-      all =
-        if unit?,
-          do:
-            Enum.flat_map(
-              [&own(code, &1, [], at), &advice(code, &1, at)],
-              &Enum.flat_map(0..4, &1)
-            ),
-          else: ways(code, 0, [], at)
+      all = Enum.flat_map(if(unit?, do: 0..4, else: [0]), &ways(code, &1, [], at))
 
       expected =
         for {effect, ways} <- Enum.group_by(all, &elem(&1, 0)) do

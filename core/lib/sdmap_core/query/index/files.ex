@@ -325,6 +325,9 @@ defmodule SdmapCore.Query.Index.Files do
        when kind in [:overriders, :contract, :places, :represented, :reaching],
        do: ids?(value)
 
+  defp valid?({:going_on, _id}, value),
+    do: match?({n, h} when is_integer(n) and is_boolean(h), value)
+
   defp valid?(:intercepts, value), do: is_boolean(value)
   defp valid?(:containers, value), do: is_map(value)
   defp valid?(:homes, value), do: ids?(value)

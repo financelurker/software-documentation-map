@@ -130,7 +130,8 @@ defmodule SdmapReach.Order do
       line, that is the first call node that is no step of its own: the
       call that does it, not one in its arguments. A call is not placed
       before the call before it where the line has a later such node. If
-      each node of the line is a step of its own, it is the first.
+      each node of the line is a step of its own, it is the first. A node
+      that a `{:node, i}` names does nothing else and is no place.
     * Code that the compiler repeats on several ways out, such as the
       body of a `finally`, stands at its last copy, where the source has
       it: the last node on the same line that calls the same method.
@@ -161,7 +162,8 @@ defmodule SdmapReach.Order do
 
     by_line =
       if Enum.any?(links, &match?(%{attributes: %{"lines" => [_ | _]}}, &1)),
-        do: on_lines(calls, links, key),
+        do:
+          calls |> Enum.reject(fn {at, _, _} -> {:node, at} in links end) |> on_lines(links, key),
         else: %{}
 
     steps

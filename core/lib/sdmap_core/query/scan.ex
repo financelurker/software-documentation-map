@@ -10,7 +10,7 @@ defmodule SdmapCore.Query.Scan do
   checks it.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Dispatched}
+  alias SdmapCore.Query.{Abstract, Aspects, Chain, Dispatched}
   alias SdmapReach, as: Reach
   alias SdmapSdk.{Element, Link}
 
@@ -290,7 +290,20 @@ defmodule SdmapCore.Query.Scan do
       steps =
         case Keyword.get(opts, :abstract) do
           nil ->
-            start |> expand(home, 1, max, graph, MapSet.new([{home, start.id}])) |> elem(0)
+            Chain.steps(
+              start,
+              home,
+              %{
+                out: fn element, home ->
+                  element
+                  |> next(home, graph)
+                  |> Aspects.out_of(element, aspect_access(graph), &scoped(&1, graph))
+                end,
+                behind: &behind(&1, &2, &3, &4, graph),
+                ends?: &Reach.ends?(&1, reach(graph))
+              },
+              max
+            )
 
           owner ->
             access = %{
@@ -377,7 +390,7 @@ defmodule SdmapCore.Query.Scan do
   # The steps from an element with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8), in the order of its code,
   # together with `reads`: for each read its step with what belongs to it.
-  defp steps(element, home, graph, reads \\ []) do
+  defp steps(element, home, graph, reads) do
     element
     |> next(home, graph)
     |> Aspects.woven(element, aspect_access(graph), &scoped(&1, graph), reads)
@@ -421,43 +434,6 @@ defmodule SdmapCore.Query.Scan do
   # application `home` follows (rule 9).
   defp reads(method, home, graph),
     do: graph.reads |> Map.get(method.id, []) |> Reach.own(home, fn {l, t, _} -> {l, t} end)
-
-  # The steps below an element for a chain in the application `home`
-  # (rule 9), and the elements expanded so far, each with the application.
-  defp expand(_element, _home, depth, max, _graph, expanded) when depth > max,
-    do: {[], expanded}
-
-  defp expand(element, home, depth, max, graph, expanded) do
-    element
-    |> steps(home, graph)
-    |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
-      ends =
-        SdmapSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(graph))
-
-      home = behind(element, link, target, home, graph)
-
-      at = {home, target.id}
-      seen = Aspects.runs(link) != :never and MapSet.member?(expanded, at)
-
-      step = %{
-        depth: depth,
-        link: link,
-        via: element,
-        element: target,
-        seen: seen,
-        ends: ends,
-        dispatch: dispatch
-      }
-
-      if seen or ends or Aspects.runs(link) == :never do
-        {[step | acc], expanded}
-      else
-        {below, expanded} = expand(target, home, depth + 1, max, graph, MapSet.put(expanded, at))
-        {Enum.reverse(below, [step | acc]), expanded}
-      end
-    end)
-    |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
-  end
 
   # Where a chain is at what a step leads to, as in `SdmapCore.Query`.
   defp behind(element, link, target, home, graph) do

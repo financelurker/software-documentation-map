@@ -349,6 +349,146 @@ defmodule SdmapCore.QueryAspectsTest do
     assert ask.(proceeds: "never") == [{"first", :always}, {"last", :always}]
   end
 
+  ## Round Service.place runs `outer`, which writes o1, has `helper` write
+  ## h1, go on and write h2, then writes o2; inside it `inner`, which
+  ## writes i1, goes on if a condition holds, then writes i2.
+  defp round_map(proceeds) do
+    m = map()
+    [outer, helper, inner] = for n <- ~w(outer helper inner), do: method(m.service, n)
+    tables = for n <- ~w(o1 o2 h1 h2 i1 i2 orders), into: %{}, do: {n, sql(n)}
+    call = fn key, line -> %{"kind" => "call", "method" => key, "line" => line} end
+    edge = fn {a, b} -> %{"from" => a, "to" => b} end
+
+    flow = fn nodes, edges ->
+      %{
+        "nodes" => [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}],
+        "edges" => edges,
+        "regions" => [],
+        "truncated" => false
+      }
+    end
+
+    code = fn method, nodes, edges, at ->
+      attributes = %{
+        "control_flow" => flow.(nodes, edges),
+        "steps" => [%{"layer" => "spring", "kind" => "proceed", "nodes" => [at]}]
+      }
+
+      %{method | attributes: attributes}
+    end
+
+    row = Enum.map([{0, 1}, {1, 2}, {2, 3}, {3, 4}], edge)
+    outer = code.(outer, [call.("w", 1), call.(helper.key, 2), call.("w", 3)], row, 2)
+    helper = code.(helper, [call.("w", 1), call.("go", 2), call.("w", 3)], row, 2)
+
+    checked = [call.("w", 1), %{"kind" => "decision", "condition" => "open", "line" => 2}]
+
+    ways =
+      [edge.({0, 1}), edge.({1, 2}), edge.({3, 4}), edge.({4, 5})] ++
+        [
+          %{"from" => 2, "to" => 3, "guard" => "true"},
+          %{"from" => 2, "to" => 5, "guard" => "false"}
+        ]
+
+    inner = code.(inner, checked ++ [call.("go", 3), call.("w", 4)], ways, 3)
+    calls = flow.([call.(m.place.key, 7)], Enum.take(row, 2))
+    handle = %{m.handle | attributes: %{"access" => ["public"], "control_flow" => calls}}
+
+    writes = fn from, to, line ->
+      Link.new("writes", from.id, tables[to].id, %{"lines" => [line]})
+    end
+
+    around = &Aspect.intercepts(&1.id, m.place.id, [phase: "around", mechanism: "proxy"] ++ &2)
+
+    links = [
+      writes.(outer, "o1", 1),
+      writes.(outer, "o2", 3),
+      writes.(helper, "h1", 1),
+      writes.(helper, "h2", 3),
+      writes.(inner, "i1", 1),
+      writes.(inner, "i2", 4),
+      Link.new("calls", outer.id, helper.id),
+      Link.new("writes", m.place.id, tables["orders"].id),
+      around.(outer, order: 1),
+      around.(inner, [order: 2] ++ proceeds)
+    ]
+
+    elements = [handle, outer, helper, inner] ++ Map.values(tables)
+    %{m | elements: elements ++ List.delete(m.elements, m.handle), links: links ++ m.links}
+  end
+
+  defp sql(name), do: contract("dataset", "sql", "app", name)
+
+  test "the queries go on from code round a place to it, and behind it to the rest" do
+    m = round_map([])
+
+    for start <- ["POST /orders", m.handle.key, m.place.key] do
+      {:ok, r} = both(m, &Query.impact(&1, &2, start, []))
+      # `audit` runs behind all the code round the place.
+      assert Enum.map(r.downstream, & &1.element.name) == ~w(o1 h1 i1 orders i2 h2 o2 audit_log)
+    end
+
+    {:ok, p} = both(m, &Query.path(&1, &2, "POST /orders", "sql app o2", []))
+    assert [%{items: items}] = p.paths
+
+    assert [%{element: %{name: "o1"}}, %{element: %{name: "h1"}}, %{element: %{name: "i1"}} | _] =
+             items
+
+    assert %{kind: :target, element: %{name: "o2"}} = List.last(items)
+
+    # The table of the place needs the condition of the code round it.
+    {:ok, p} = both(m, &Query.path(&1, &2, "POST /orders", "sql app orders", []))
+    assert [%{items: [_o1, _h1, %{element: %{name: "i1"}}, must]}] = p.paths
+    assert %{kind: :must, condition: "open", guards: ["true"], paths: [%{items: [target]}]} = must
+    assert %{kind: :target, item: %{possible: false}} = target
+
+    {:ok, p} = both(m, &Query.path(&1, &2, "POST /orders", "sql app i1", []))
+    assert [%{items: [%{kind: :effect}, %{kind: :effect}, %{kind: :target}]}] = p.paths
+
+    {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", []))
+
+    assert for(s <- page.items, do: {s.depth, s.element.name, s.resumed}) == [
+             {1, "guard()", false},
+             {1, "handle()", false},
+             {2, "outer()", false},
+             {3, "o1", false},
+             {3, "helper()", false},
+             {4, "h1", false},
+             {2, "Transaction", false},
+             {2, "inner()", false},
+             {3, "i1", false},
+             {2, "place()", false},
+             {3, "check()", false},
+             {3, "hidden()", false},
+             {3, "orders", false},
+             {2, "inner()", true},
+             {3, "i2", false},
+             {2, "outer()", true},
+             {3, "helper()", true},
+             {4, "h2", false},
+             {3, "o2", false},
+             {2, "audit()", false},
+             {3, "audit_log", false}
+           ]
+  end
+
+  test "code round a place that may not go on makes only the place possible" do
+    ask = fn proceeds ->
+      m = round_map(proceeds: proceeds)
+      {:ok, r} = both(m, &Query.impact(&1, &2, "POST /orders", []))
+      {:ok, p} = both(m, &Query.path(&1, &2, "POST /orders", "sql app o2", []))
+      items = for %{kind: :effect} = e <- hd(p.paths).items, do: {e.element.name, e.possible}
+      {for(e <- r.downstream, do: {e.element.name, e.possible}), items}
+    end
+
+    {effects, way} = ask.("possible")
+    assert {"orders", true} in effects and {"i2", false} in effects and {"o1", false} in effects
+    assert {"i1", false} in way
+
+    {effects, _way} = ask.("never")
+    assert Enum.map(effects, &elem(&1, 0)) == ~w(o1 h1 i1 i2 h2 o2)
+  end
+
   test "the effects of a method include those of the code that intercepts it" do
     m = map()
 
