@@ -2009,6 +2009,38 @@ test.describe("aspects", () => {
   });
 
   // Advice round OwnerRepository.findAll archives owners before and after
+  // it goes on; another one of the same class does so after it. Their
+  // frame holds a step for each of that, in the order they run.
+  test("shows what advice does before and after a call as steps in its frame", async ({ page }) => {
+    const errors = await open(page, "aspects");
+    const box = '#uml g.behaviour:has(> text.behaviour:text-is("all(): List<Owner>"))', activity = box + " > g.activity";
+    expect(await flyTo(page, await numberOf(page, "OwnerService", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await zoomToNode(page, activity);
+    await expect.poll(() => labels(page, activity + " > text.act-aspect-label")).toEqual(["«transaction»", "TimingAspect"]);
+    await shot(page, "aspects", "steps-of-advice");
+    await expectClean(page, "activity with the steps of advice");
+    const boxes = async (selector) => {
+      const found = await Promise.all((await page.locator(selector).all()).map((l) => l.boundingBox()));
+      return found.sort((a, b) => a.y - b.y);
+    };
+    const texted = await page.locator(activity + " > text.act-text").evaluateAll((ts) =>
+      ts.map((t) => [t.textContent, t.getBoundingClientRect().y]).sort((a, b) => a[1] - b[1]).map((t) => t[0]));
+    expect(texted).toEqual(["List", "time() before proceed()", "OwnerRepository.findAll()", "time() after proceed()", "done() after proceed()"]);
+
+    const frame = (await boxes(activity + " > rect.act-aspect"))[1];
+    const nodes = await boxes(activity + " > rect.act-node");
+    expect(nodes.map((n) => n.y > frame.y && n.y + n.height < frame.y + frame.height && n.x > frame.x && n.x + n.width < frame.x + frame.width)).toEqual([true, true, true, true]);
+
+    // A step opens the activity of the advice.
+    const advice = '#uml-deep g.activity:has(> text.act-title:has-text("act time() before proceed()"))';
+    await zoomUntil(page, activity + " > rect.act-node >> nth=1", advice, 8);
+    expect(await texts(page, advice + " > text.act-text")).toContain("OwnerRepository.archiveInactive()");
+    await shot(page, "aspects", "step-of-advice");
+    expect(errors).toEqual([]);
+  });
+
+  // Advice round OwnerRepository.findAll archives owners before and after
   // it goes on; another one does so after it. The frame of the
   // aspect holds their calls round the one it intercepts.
   test("shows the calls of advice round the call it intercepts, and where it goes on", async ({ page }) => {

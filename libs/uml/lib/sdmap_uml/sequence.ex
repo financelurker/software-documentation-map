@@ -173,12 +173,13 @@ defmodule SdmapUml.Sequence do
   @typedoc """
   Where a method goes on to what it intercepts, by its id (its step
   `proceed`): behind how many of its calls, as `calls/1` orders them,
-  behind which contracts that it uses, and which of the calls before the
-  code makes again behind it, by the number of calls that they follow.
+  behind what it calls and uses, which of the calls before the code makes
+  again behind it, by the number of calls that they follow, and its line.
   """
   @type proceeds :: %{
           String.t() =>
-            {non_neg_integer(), MapSet.t(String.t()), %{non_neg_integer() => [String.t()]}}
+            {non_neg_integer(), MapSet.t(String.t()), %{non_neg_integer() => [String.t()]},
+             pos_integer() | nil}
         }
 
   @typedoc """
@@ -539,9 +540,32 @@ defmodule SdmapUml.Sequence do
       at = before |> Enum.map(&Map.get(rank, &1, 0)) |> Enum.max(fn -> 0 end)
       calls = for {{l}, n} <- rank, into: %{}, do: {keys[l.to], {l.to, n}}
       again = method.attributes |> SdmapReach.Order.behind() |> again(calls, at)
-      {id, {at, MapSet.new(before, fn {l} -> l.to end), again}}
+      {id, {at, MapSet.new(before, fn {l} -> l.to end), again, line(method, node)}}
     end)
   end
+
+  defp line(%{attributes: %{"control_flow" => %{"nodes" => nodes}}}, i),
+    do: Enum.at(nodes, i)["line"]
+
+  @doc """
+  Whether a method follows a link ahead of the place where it goes on to
+  what it intercepts (its entry in `t:proceeds/0`), behind it, or both.
+  """
+  @spec sides(tuple(), SdmapSdk.Link.t()) :: [:ahead | :behind]
+  def sides({_at, before, again, line}, %{to: to} = link) do
+    cond do
+      to not in before -> [:behind]
+      Enum.any?(again, fn {_n, ids} -> to in ids end) or below?(link, line) -> [:ahead, :behind]
+      true -> [:ahead]
+    end
+  end
+
+  # A call is placed by its nodes, any other link by its lines.
+  defp below?(%{type: type, attributes: %{"lines" => lines}}, line)
+       when type != "calls" and is_integer(line),
+       do: Enum.any?(lines, &(&1 > line))
+
+  defp below?(_link, _line), do: false
 
   # The calls among the first `at` that the code makes again, among the
   # methods `behind`, each behind the later call before it.
@@ -567,7 +591,7 @@ defmodule SdmapUml.Sequence do
         ]
   def with_proceed(calls, nil), do: calls
 
-  def with_proceed(calls, {at, _contracts, again}) do
+  def with_proceed(calls, {at, _contracts, again, _line}) do
     {before, later} = Enum.split(calls, at)
     repeated = fn n -> for id <- Map.get(again, n, []), do: {:again, id} end
 
@@ -676,7 +700,7 @@ defmodule SdmapUml.Sequence do
 
   # Whether a use of a contract stands before the place where its method
   # goes on to what it intercepts.
-  defp before_place?(use, {at, contracts, _again}),
+  defp before_place?(use, {at, contracts, _again, _line}),
     do: use.at < at or (use.at == at and use.contract.id in contracts)
 
   # The place where a method goes on, put before what is in acc (which is

@@ -335,6 +335,112 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     assert effects.(proceeds: "never").by_method[c.filter.id] == {0, 0b01}
   end
 
+  # `filter` runs round `run`: it writes to log on lines 3 and 9, reads
+  # flags on line 3 and calls `helper`, which writes orders, on line 9; it
+  # goes on on line 5. The class of a method `caller` calls `run`.
+  defp round_run(c, filter_attributes, link) do
+    [orders, log, flags] =
+      for t <- ~w(orders log flags), do: Element.new("dataset", "app", "sql app " <> t, name: t)
+
+    call = &%{"kind" => "call", "method" => &1, "line" => &2}
+
+    flow = fn calls ->
+      nodes = [%{"kind" => "initial"}] ++ calls ++ [%{"kind" => "final"}]
+      edges = for i <- 0..length(calls), do: %{"from" => i, "to" => i + 1}
+      %{"control_flow" => %{"nodes" => nodes, "edges" => edges}}
+    end
+
+    calls = [call.("x.Db#a()V", 3), call.("x.Point#go()V", 5), call.(c.helper.key, 9)]
+    filter = %{c.filter | attributes: Map.merge(flow.(calls), filter_attributes)}
+    caller_class = Element.new("unit", "app", "com.shop.Caller", name: "Caller")
+
+    caller =
+      Element.new("function", "app", "com.shop.Caller#go()V",
+        name: "go()",
+        parent: caller_class.id,
+        attributes: flow.([call.(c.run.key, 7)])
+      )
+
+    added = [orders, log, flags, filter, caller_class, caller]
+    by_id = Map.merge(c.by_id, Map.new(added, &{&1.id, &1}))
+
+    links = [
+      Link.new("calls", caller.id, c.run.id),
+      Link.new("writes", c.run.id, orders.id),
+      Link.new("writes", filter.id, log.id, %{"lines" => [3, 9]}),
+      Link.new("reads", filter.id, flags.id, %{"lines" => [3]}),
+      Link.new("calls", filter.id, c.helper.id),
+      Link.new("writes", c.helper.id, orders.id),
+      Aspect.intercepts(filter.id, c.run.id, [mechanism: "proxy", binding: "pattern"] ++ link)
+    ]
+
+    index = Aspects.index(links, by_id)
+    class = &by_id[&1].parent
+
+    intercepted = fn from, to ->
+      ids = Aspects.running(index, to, class.(to), class.(from))
+      ids && {ids, class.(to) == class.(from)}
+    end
+
+    proceeds = SdmapUml.Sequence.proceeds(Map.values(by_id), links)
+    numbers = by_id |> Map.keys() |> Enum.sort() |> Enum.with_index() |> Map.new()
+
+    env = %{
+      by_key: Map.new(Map.values(by_id), &{&1.key, &1}),
+      by_id: by_id,
+      numbers: numbers,
+      ids: Map.new(numbers, fn {id, n} -> {n, id} end),
+      beans: %{numbers[c.class.id] => numbers[c.class.id]},
+      behaviours: MapSet.new(),
+      roots: MapSet.new(),
+      calls: %{},
+      links: %{},
+      files: %{filter.id => "f1"},
+      aspects: index,
+      effects: SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted, proceeds)
+    }
+
+    activity = SdmapWebmap.Activity.build(caller, env, nil)
+    names = fn [_, effects | _] -> for [name | _] <- effects, do: name end
+
+    steps =
+      for ["action", _line, label, target, _, _, [file | _] = extra] <- activity["nodes"],
+          do: {label, env.by_id[env.ids[target]].name, file, names.(extra)}
+
+    {steps, activity}
+  end
+
+  @goes_on %{"steps" => [%{"layer" => "spring", "kind" => "proceed", "nodes" => [2]}]}
+
+  test "what code does round a call stands before and after it in the frame", c do
+    {steps, activity} = round_run(c, @goes_on, phase: "around")
+
+    assert steps == [
+             {"Service.run()", "run()", nil, ["orders"]},
+             {"before proceed()", "doFilter()", "f1", ["flags", "log"]},
+             {"after proceed()", "doFilter()", "f1", ["log", "orders"]}
+           ]
+
+    # The frame names its steps; the flow goes through the call alone.
+    assert %{"nodes" => [[1, [["Filter.doFilter", "code", "around", [3], [4]]]]]} =
+             activity["aspects"]
+
+    assert activity["edges"] == [[0, 1, nil], [1, 2, nil]]
+  end
+
+  test "advice before or after a call has one step, and code without effects none", c do
+    all = ["flags", "log", "orders"]
+    labels = fn {steps, _} -> for {label, _, _, effects} <- steps, do: {label, effects} end
+    call = {"Service.run()", ["orders"]}
+
+    assert labels.(round_run(c, %{}, phase: "before")) == [call, {"before proceed()", all}]
+    assert labels.(round_run(c, %{}, phase: "after")) == [call, {"after proceed()", all}]
+
+    # Where code never goes on, the method does not run.
+    assert labels.(round_run(c, %{}, phase: "around", proceeds: "never")) ==
+             [{"Service.run() (never runs)", []}, {"before proceed()", all}]
+  end
+
   test "where code goes on, it and what it calls to do so lead to the methods", c do
     advice = fn element, key ->
       nodes = [%{"kind" => "initial"}, %{"kind" => "call", "method" => key}]

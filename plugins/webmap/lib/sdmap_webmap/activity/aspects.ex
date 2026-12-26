@@ -228,6 +228,27 @@ defmodule SdmapWebmap.Activity.Aspects do
     {frames(entries, json) ++ callbacks(index, callee), runs}
   end
 
+  @doc """
+  What the code of a frame does before and after what it frames, each
+  entry with the key of its effects there (see
+  `SdmapWebmap.Activity.effects/6`), in the order it runs, without what
+  never runs. Code round it whose place to go on is not known counts as
+  before it.
+  """
+  @spec sides(Aspects.frame(), map()) :: {[{entry(), term()}], [{entry(), term()}]}
+  def sides(%{entries: entries}, effects) do
+    {before, later} =
+      entries |> Enum.reject(&(&1.runs == :never)) |> Enum.split_with(&Aspects.before?(&1.link))
+
+    split? = fn %{link: %{from: id}} ->
+      is_map_key(effects, {:ahead, id}) or is_map_key(effects, {:behind, id})
+    end
+
+    {for(e <- before, do: {e, if(split?.(e), do: {:ahead, e.link.from}, else: e.link.from)}),
+     for(e <- before, split?.(e), do: {e, {:behind, e.link.from}}) ++
+       for(e <- later, do: {e, e.link.from})}
+  end
+
   defp passed(index, callee, callee_class, caller_class) do
     index.methods
     |> Map.get(callee, [])

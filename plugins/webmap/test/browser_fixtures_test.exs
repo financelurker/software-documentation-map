@@ -1691,6 +1691,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
        Link.new("represents", bean.id, class.id),
        Link.new("calls", time.id, archive.id),
        Link.new("calls", done.id, archive.id),
+       Link.new("writes", archive.id, by_key["sql io.sdmap:sample-app owners"].id),
        intercepts.(time, all, "around", 1),
        intercepts.(done, all, "after", 2),
        intercepts.(time, find, "around", 1)

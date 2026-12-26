@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An activity shows what an aspect does before and after the call that it
+  intercepts, as steps in its frame: `before proceed()` and `after
+  proceed()`, each with its own effects and opening the aspect's activity.
+  The call shows only what the method does itself.
+
 - The title of an activity says when the analysis cut it:
   `act run() (incomplete)`.
 
@@ -320,8 +325,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of `@Around` advice itself shows the methods that run where it goes on:
   the first eight, and how many more there are.
 
-- The effects of a call in an activity include those of the aspects round
-  it, and those of a whole activity the ones of the aspects round it.
+- The effects of an activity include those of the aspects round it, and
+  those of a call in an internal step the ones of the aspects round it.
 - In the activity of `@Around` advice, `proceed()` names and opens the
   methods that run there: the first eight, and how many more there are.
 
