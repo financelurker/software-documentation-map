@@ -21,6 +21,10 @@ The process a plugin runs in traps exits, so the crash of a process that
 the plugin started does not end it. A plugin that waits for such a process
 has to notice its end, as `Task` does; otherwise it waits forever.
 
+To work on several items at the same time, use `SdmapSdk.Parallel` instead
+of `Task`. An error then reaches the plugin as if it had done the work
+itself, always that of the first item that failed.
+
 ## Control flow and activities
 
 The web map draws a method or function as a UML activity: its calls,

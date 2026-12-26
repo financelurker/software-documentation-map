@@ -107,24 +107,15 @@ defmodule SdmapSdk.Analyzer do
 
     results =
       case items do
-        [item] -> [{:ok, {:done, work.(item)}}]
-        _ -> Task.async_stream(items, &caught(work, &1), ordered: true, timeout: :infinity)
+        [item] -> [work.(item)]
+        _ -> SdmapSdk.Parallel.stream(items, work)
       end
 
-    for {{:ok, result}, done} <- Enum.with_index(results, 1) do
+    for {result, done} <- Enum.with_index(results, 1) do
       input.progress.(done, total, unit)
-      unwrap(result)
+      result
     end
   end
-
-  defp caught(work, item) do
-    {:done, work.(item)}
-  catch
-    kind, reason -> {:failed, kind, reason, __STACKTRACE__}
-  end
-
-  defp unwrap({:done, result}), do: result
-  defp unwrap({:failed, kind, reason, stacktrace}), do: :erlang.raise(kind, reason, stacktrace)
 
   @doc "The analyzer type, as used in the configuration."
   @callback type() :: String.t()

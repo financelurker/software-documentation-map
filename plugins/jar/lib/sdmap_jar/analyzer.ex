@@ -115,7 +115,7 @@ defmodule SdmapJar.Analyzer do
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas}
   alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings}
   alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Zip}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Parallel}
   alias SdmapSpec.Contract
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
@@ -620,13 +620,9 @@ defmodule SdmapJar.Analyzer do
   defp libraries(jar, jars, artifact, report, opts) do
     {found, warnings} =
       jars
-      |> Task.async_stream(&library(jar, &1),
-        max_concurrency: Keyword.fetch!(opts, :max_concurrency),
-        ordered: true,
-        timeout: :infinity
-      )
+      |> Parallel.stream(&library(jar, &1), Keyword.take(opts, [:max_concurrency]))
       |> Enum.with_index(1)
-      |> Enum.map(fn {{:ok, result}, done} ->
+      |> Enum.map(fn {result, done} ->
         report.(done)
         result
       end)
@@ -740,14 +736,12 @@ defmodule SdmapJar.Analyzer do
   defp classes(jar, class_entries, opts, report) do
     parsed =
       class_entries
-      |> Task.async_stream(
+      |> Parallel.stream(
         fn {e, rest} -> {e, rest, parse_class(jar.bytes, e, opts[:control_flow])} end,
-        max_concurrency: Keyword.fetch!(opts, :max_concurrency),
-        ordered: true,
-        timeout: :infinity
+        Keyword.take(opts, [:max_concurrency])
       )
       |> Enum.with_index(1)
-      |> Enum.map(fn {{:ok, result}, done} ->
+      |> Enum.map(fn {result, done} ->
         report.(done)
         result
       end)

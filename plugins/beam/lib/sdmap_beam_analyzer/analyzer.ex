@@ -395,12 +395,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         Path.extname(key) == ".beam",
         do: {app, key}
       )
-      |> Task.async_stream(fn {app, key} -> module(app, key, ctx) end,
-        ordered: true,
-        timeout: :infinity,
-        max_concurrency: System.schedulers_online()
-      )
-      |> Enum.map(fn {:ok, result} -> result end)
+      |> SdmapSdk.Parallel.stream(fn {app, key} -> module(app, key, ctx) end)
+      |> Enum.to_list()
 
     {modules, duplicates} =
       for({:ok, app, key, module, code} <- results, do: {app, key, module, code})

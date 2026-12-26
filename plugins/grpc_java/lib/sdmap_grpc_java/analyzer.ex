@@ -459,12 +459,8 @@ defmodule SdmapGrpcJava.Analyzer do
     # One library per scheduler, in their order: the result is the same.
     results =
       libs
-      |> Task.async_stream(&{&1.name, library_classes(&1, wanted, archive)},
-        max_concurrency: System.schedulers_online(),
-        ordered: true,
-        timeout: :infinity
-      )
-      |> Enum.map(fn {:ok, result} -> result end)
+      |> SdmapSdk.Parallel.stream(&{&1.name, library_classes(&1, wanted, archive)})
+      |> Enum.to_list()
 
     classes = for {_, {:ok, list}} <- results, c <- list, do: c
 
